@@ -54,6 +54,7 @@ static void my_gballoc_free(void* ptr)
 #define TEST_CONTEXT                    (void*)0x4444
 #define TEST_ATTACH_PERFORMATIVE        (AMQP_VALUE)0x5000
 #define TEST_BEGIN_PERFORMATIVE            (AMQP_VALUE)0x5001
+#define TEST_FLOW_PERFORMATIVE          (AMQP_VALUE)0x5002
 
 static TRANSFER_HANDLE test_transfer_handle = (TRANSFER_HANDLE)0x6001;
 static ON_ENDPOINT_FRAME_RECEIVED saved_frame_received_callback;
@@ -81,7 +82,7 @@ static bool incoming_flow_echo;
 static void* last_frame_received_context;
 static size_t frame_received_count;
 static size_t sent_flow_count;
-static uint32_t last_sent_flow_incoming_window;
+static uint32_t last_created_flow_incoming_window;
 
 MOCK_FUNCTION_WITH_CODE(, void, test_frame_received_callback, void*, context, AMQP_VALUE, performative, uint32_t, frame_payload_size, const unsigned char*, payload_bytes)
     last_frame_received_context = context;
@@ -151,14 +152,28 @@ static int my_transfer_get_handle(TRANSFER_HANDLE transfer, handle* handle_value
     return 0;
 }
 
-/** @brief Records each FLOW the session sends and its incoming window. */
+/** @brief Records the incoming window of the last FLOW the session creates. */
 static FLOW_HANDLE my_flow_create(uint32_t incoming_window_value, transfer_number next_outgoing_id_value, uint32_t outgoing_window_value)
 {
     (void)next_outgoing_id_value;
     (void)outgoing_window_value;
-    sent_flow_count++;
-    last_sent_flow_incoming_window = incoming_window_value;
+    last_created_flow_incoming_window = incoming_window_value;
     return (FLOW_HANDLE)0x7004;
+}
+
+/** @brief Counts the FLOW performatives the session hands to the connection for sending. */
+static int my_connection_encode_frame(ENDPOINT_HANDLE endpoint, AMQP_VALUE performative, PAYLOAD* payloads, size_t payload_count, ON_SEND_COMPLETE on_send_complete, void* callback_context)
+{
+    (void)endpoint;
+    (void)payloads;
+    (void)payload_count;
+    (void)on_send_complete;
+    (void)callback_context;
+    if (performative == TEST_FLOW_PERFORMATIVE)
+    {
+        sent_flow_count++;
+    }
+    return 0;
 }
 
 /** @brief Returns the echo flag the test set for the incoming FLOW. */
@@ -299,7 +314,8 @@ TEST_SUITE_INITIALIZE(suite_init)
     REGISTER_GLOBAL_MOCK_RETURN(connection_close, 0);
     REGISTER_GLOBAL_MOCK_RETURN(connection_create_endpoint, TEST_ENDPOINT_HANDLE);
     REGISTER_GLOBAL_MOCK_RETURN(connection_endpoint_get_incoming_channel, 0);
-    REGISTER_GLOBAL_MOCK_RETURN(connection_encode_frame, 0);
+    REGISTER_GLOBAL_MOCK_HOOK(connection_encode_frame, my_connection_encode_frame);
+    REGISTER_GLOBAL_MOCK_RETURN(amqpvalue_create_flow, TEST_FLOW_PERFORMATIVE);
     REGISTER_GLOBAL_MOCK_RETURN(connection_get_remote_max_frame_size, 0);
     REGISTER_GLOBAL_MOCK_HOOK(connection_start_endpoint, my_connection_start_endpoint);
     REGISTER_GLOBAL_MOCK_HOOK(is_attach_type_by_descriptor, my_is_attach_type_by_descriptor);
@@ -351,7 +367,7 @@ TEST_FUNCTION_INITIALIZE(method_init)
     last_frame_received_context = NULL;
     frame_received_count = 0;
     sent_flow_count = 0;
-    last_sent_flow_incoming_window = 0;
+    last_created_flow_incoming_window = 0;
 }
 
 TEST_FUNCTION_CLEANUP(method_cleanup)
@@ -1239,7 +1255,7 @@ TEST_FUNCTION(session_flow_with_echo_from_the_peer_is_answered_with_a_session_fl
 
     // assert
     ASSERT_ARE_EQUAL(size_t, 1, sent_flow_count);
-    ASSERT_ARE_EQUAL(uint32_t, 4, last_sent_flow_incoming_window);
+    ASSERT_ARE_EQUAL(uint32_t, 4, last_created_flow_incoming_window);
     ASSERT_ARE_EQUAL(size_t, 0, frame_received_count);
 
     // cleanup
@@ -1291,7 +1307,7 @@ TEST_FUNCTION(session_incoming_window_is_reopened_once_half_of_it_is_used)
     // assert
     ASSERT_ARE_EQUAL(size_t, 2, frame_received_count);
     ASSERT_ARE_EQUAL(size_t, 1, sent_flow_count);
-    ASSERT_ARE_EQUAL(uint32_t, 4, last_sent_flow_incoming_window);
+    ASSERT_ARE_EQUAL(uint32_t, 4, last_created_flow_incoming_window);
     ASSERT_ARE_EQUAL(int, 0, session_get_incoming_window(session, &incoming_window));
     ASSERT_ARE_EQUAL(uint32_t, 4, incoming_window);
 

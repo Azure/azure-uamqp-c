@@ -648,12 +648,21 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
             {
                 LINK_ENDPOINT_INSTANCE* link_endpoint_instance = NULL;
                 size_t i;
+                bool echo_requested = false;
 
                 session_instance->remote_incoming_window = flow_next_incoming_id + flow_incoming_window - session_instance->next_outgoing_id;
 
                 if (flow_get_handle(flow_handle, &remote_handle) == 0)
                 {
                     link_endpoint_instance = find_link_endpoint_by_input_handle(session_instance, remote_handle);
+                }
+                else if ((flow_get_echo(flow_handle, &echo_requested) == 0) && echo_requested)
+                {
+                    /* The peer asks for this session's flow state (AMQP 1.0, 2.7.4). */
+                    if (send_flow(session_instance) != 0)
+                    {
+                        LogError("Cannot send FLOW in reply to echo request");
+                    }
                 }
 
                 flow_destroy(flow_handle);
@@ -722,7 +731,8 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
                     }
                 }
 
-                if (session_instance->incoming_window == 0)
+                /* Reopen the window at half rather than at zero, so the sender is never left waiting for it. */
+                if (session_instance->incoming_window <= session_instance->desired_incoming_window / 2)
                 {
                     session_instance->incoming_window = session_instance->desired_incoming_window;
                     send_flow(session_instance);

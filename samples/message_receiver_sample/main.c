@@ -83,8 +83,8 @@ int main(int argc, char** argv)
         connection = connection_create(sasl_io, EH_HOST, "whatever", NULL, NULL);
         session = session_create(connection, NULL, NULL);
 
-        /* set incoming window to 100 for the session */
-        session_set_incoming_window(session, 100);
+        /* a session window smaller than the link credit throttles the service */
+        session_set_incoming_window(session, 2147483647);
 
         /* listen only on partition 0 */
         source = messaging_create_source("amqps://" EH_HOST "/" EH_NAME "/ConsumerGroups/$Default/Partitions/0");

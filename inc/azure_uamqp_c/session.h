@@ -65,6 +65,13 @@ MU_DEFINE_ENUM(SESSION_SEND_TRANSFER_RESULT, SESSION_SEND_TRANSFER_RESULT_VALUES
 
     MOCKABLE_FUNCTION(, SESSION_HANDLE, session_create, CONNECTION_HANDLE, connection, ON_LINK_ATTACHED, on_link_attached, void*, callback_context);
     MOCKABLE_FUNCTION(, SESSION_HANDLE, session_create_from_endpoint, CONNECTION_HANDLE, connection, ENDPOINT_HANDLE, connection_endpoint, ON_LINK_ATTACHED, on_link_attached, void*, callback_context);
+    /**
+     * @brief Sets the session incoming window: how many transfers the peer may send before the session grants more.
+     * @remarks Transfers are not buffered by the session, so a window smaller than the link credit only throttles the peer.
+     *          Some services (such as Service Bus partitioned entities) then stall until message locks expire; use a window
+     *          at least as large as the total link credit, e.g. 2147483647.
+     * @return 0 on success, non-zero otherwise.
+     */
     MOCKABLE_FUNCTION(, int, session_set_incoming_window, SESSION_HANDLE, session, uint32_t, incoming_window);
     MOCKABLE_FUNCTION(, int, session_get_incoming_window, SESSION_HANDLE, session, uint32_t*, incoming_window);
     MOCKABLE_FUNCTION(, int, session_set_outgoing_window, SESSION_HANDLE, session, uint32_t, outgoing_window);

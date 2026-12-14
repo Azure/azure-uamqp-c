@@ -362,13 +362,13 @@ stages:
     variables:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     pool:
-      vmImage: 'macOS-14'
+      vmImage: 'macOS-15'
     displayName: 'OSX'
     steps:
     # Repair the Component Detection node runtime on macOS-hosted images.
     # The auto-injected ComponentGovernance task invokes a hard-coded path
     # (.../externals/node20_1/bin/node) that exists as a directory on the
-    # current macOS-14 image but is missing the "node" binary inside it.
+    # macOS-hosted images but is missing the "node" binary inside it.
     # Mirror a working node binary into every plausible externals root so
     # CG (and any other task expecting node20_1) succeeds. Idempotent.
     - bash: |
@@ -426,13 +426,13 @@ stages:
     variables:
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     pool:
-      vmImage: 'macOS-14'
+      vmImage: 'macOS-15'
     displayName: 'XCode Native'
     steps:
     # Repair the Component Detection node runtime on macOS-hosted images.
     # The auto-injected ComponentGovernance task invokes a hard-coded path
     # (.../externals/node20_1/bin/node) that exists as a directory on the
-    # current macOS-14 image but is missing the "node" binary inside it.
+    # macOS-hosted images but is missing the "node" binary inside it.
     # Mirror a working node binary into every plausible externals root so
     # CG (and any other task expecting node20_1) succeeds. Idempotent.
     - bash: |

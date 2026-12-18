@@ -5004,6 +5004,62 @@ static bool is_constructor_without_data(unsigned char constructor_byte)
     return (constructor_byte >= 0x40) && (constructor_byte <= 0x45);
 }
 
+static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder_data, const unsigned char* buffer, size_t size, size_t* used_bytes);
+
+/**
+ * @brief Decodes the remaining items of an array whose element constructor has no data bytes.
+ *
+ * @details The element constructor is read from the input with the first item. The other items consume no input,
+ * so they are decoded at once instead of waiting for more bytes.
+ *
+ * @param internal_decoder_data The decoder of the array.
+ * @return 0 on success, non-zero otherwise.
+ */
+static int decode_array_items_without_data(INTERNAL_DECODER_DATA* internal_decoder_data)
+{
+    int result = 0;
+    AMQP_VALUE_DATA* array_value = internal_decoder_data->decode_to_value;
+    uint32_t* item = &internal_decoder_data->decode_value_state.array_value_state.item;
+
+    while ((result == 0) && (*item < array_value->value.array_value.count))
+    {
+        AMQP_VALUE_DATA* array_item = (AMQP_VALUE_DATA*)REFCOUNT_TYPE_CREATE(AMQP_VALUE_DATA);
+        if (array_item == NULL)
+        {
+            LogError("Could not allocate memory for array item");
+            result = MU_FAILURE;
+        }
+        else
+        {
+            array_item->type = AMQP_TYPE_UNKNOWN;
+            array_value->value.array_value.items[*item] = array_item;
+            internal_decoder_data->inner_decoder = inner_decoder_create(internal_decoder_data, array_item);
+            if (internal_decoder_data->inner_decoder == NULL)
+            {
+                LogError("Could not create inner decoder for array item");
+                result = MU_FAILURE;
+            }
+            else
+            {
+                if (internal_decoder_decode_bytes(internal_decoder_data->inner_decoder, &internal_decoder_data->decode_value_state.array_value_state.constructor_byte, 1, NULL) != 0)
+                {
+                    LogError("Could not decode array item data");
+                    result = MU_FAILURE;
+                }
+                else
+                {
+                    (*item)++;
+                }
+
+                internal_decoder_destroy(internal_decoder_data->inner_decoder);
+                internal_decoder_data->inner_decoder = NULL;
+            }
+        }
+    }
+
+    return result;
+}
+
 static void inner_decoder_callback(void* context, AMQP_VALUE decoded_value)
 {
     /* API issue: the decoded_value should be removed completely:
@@ -7063,35 +7119,31 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             {
                                 internal_decoder_destroy(inner_decoder);
                                 internal_decoder_data->inner_decoder = NULL;
+                                buffer += inner_used_bytes;
 
                                 internal_decoder_data->decode_value_state.array_value_state.item++;
-                                if (!is_constructor_without_data(internal_decoder_data->decode_value_state.array_value_state.constructor_byte))
+                                if (is_constructor_without_data(internal_decoder_data->decode_value_state.array_value_state.constructor_byte))
+                                {
+                                    result = decode_array_items_without_data(internal_decoder_data);
+                                }
+                                else
                                 {
                                     release_unbacked_item(internal_decoder_data);
+                                    result = 0;
                                 }
 
-                                if (internal_decoder_data->decode_value_state.array_value_state.item == internal_decoder_data->decode_to_value->value.array_value.count)
+                                if (result != 0)
                                 {
-                                    buffer += inner_used_bytes;
+                                    internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                }
+                                else if (internal_decoder_data->decode_value_state.array_value_state.item == internal_decoder_data->decode_to_value->value.array_value.count)
+                                {
                                     internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
                                     internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
-
-                                    result = 0;
                                 }
                                 else
                                 {
                                     AMQP_VALUE_DATA* array_item;
-
-                                    if (is_constructor_without_data(internal_decoder_data->decode_value_state.array_value_state.constructor_byte))
-                                    {
-                                        /* Array items are constructor-only, e.g. NULL Don't increment buffer to account for implied data. */
-                                        size += inner_used_bytes;
-                                        internal_decoder_data->decoder_state = DECODER_STATE_TYPE_DATA;
-                                    }
-                                    else
-                                    {
-                                        buffer += inner_used_bytes;
-                                    }
 
                                     array_item = (AMQP_VALUE_DATA*)REFCOUNT_TYPE_CREATE(AMQP_VALUE_DATA);
                                     if (array_item == NULL)

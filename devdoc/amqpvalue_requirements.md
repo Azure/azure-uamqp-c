@@ -800,6 +800,7 @@ A list, map or array header states an item count, and the decoder allocates that
 **SRS_AMQPVALUE_01_431: [**When an item has consumed input bytes, amqpvalue_decode_bytes shall remove it from the count of unbacked items.**]**
 **SRS_AMQPVALUE_01_432: [**Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of unbacked items.**]**
 **SRS_AMQPVALUE_01_433: [**amqpvalue_decode_bytes shall start the count of unbacked items at 0 for each top level value.**]**
+**SRS_AMQPVALUE_01_434: [**amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.**]**
 
 ### Encoding ISO section
 

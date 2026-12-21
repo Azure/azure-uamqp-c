@@ -791,6 +791,16 @@ MOCKABLE_FUNCTION(, int, amqpvalue_decode_bytes, AMQPVALUE_DECODER_HANDLE, handl
 **SRS_AMQPVALUE_01_326: [**If any allocation failure occurs during decoding, amqpvalue_decode_bytes shall fail and return a non-zero value.**]**
 **SRS_AMQPVALUE_01_327: [**If not enough bytes have accumulated to decode a value, the on_value_decoded shall not be called.**]** 
 
+#### Unbacked items
+
+A list, map or array header states an item count, and the decoder allocates that many items before it has received their bytes. An item is **unbacked** from that allocation until it has consumed input bytes. Since a header of a few bytes can claim many items, unbacked items are memory that the input has not paid for, so they are bounded per top level value.
+
+**SRS_AMQPVALUE_01_429: [**amqpvalue_decode_bytes shall count the unbacked items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.**]**
+**SRS_AMQPVALUE_01_430: [**If a list, map or array header would raise the count of unbacked items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.**]**
+**SRS_AMQPVALUE_01_431: [**When an item has consumed input bytes, amqpvalue_decode_bytes shall remove it from the count of unbacked items.**]**
+**SRS_AMQPVALUE_01_432: [**Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of unbacked items.**]**
+**SRS_AMQPVALUE_01_433: [**amqpvalue_decode_bytes shall start the count of unbacked items at 0 for each top level value.**]**
+
 ### Encoding ISO section
 
 Primitive Type Definitions

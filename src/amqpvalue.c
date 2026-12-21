@@ -196,15 +196,15 @@ typedef struct INTERNAL_DECODER_DATA_TAG
     bool is_internal;
     uint32_t depth;
     /** @brief Budget counter of the top level value being decoded, shared by the root decoder and all its inner decoders. */
-    uint32_t* unbacked_item_count;
+    uint32_t* undecoded_item_count;
 } INTERNAL_DECODER_DATA;
 
 typedef struct AMQPVALUE_DECODER_HANDLE_DATA_TAG
 {
     INTERNAL_DECODER_DATA* internal_decoder;
     AMQP_VALUE_DATA* decode_to_value;
-    /** @brief Items of the top level value being decoded that are allocated but not backed by input bytes (at most #MAX_AMQPVALUE_ITEM_COUNT). */
-    uint32_t unbacked_item_count;
+    /** @brief Items of the top level value being decoded that are allocated but not yet decoded from input bytes of their own (at most #MAX_AMQPVALUE_ITEM_COUNT). */
+    uint32_t undecoded_item_count;
 } AMQPVALUE_DECODER_HANDLE_DATA;
 
 static int amqpvalue_encode_array_item(AMQP_VALUE item, bool first_element, AMQPVALUE_ENCODER_OUTPUT encoder_output, void* context);
@@ -4898,7 +4898,7 @@ void amqpvalue_destroy(AMQP_VALUE value)
     }
 }
 
-static INTERNAL_DECODER_DATA* internal_decoder_create(ON_VALUE_DECODED on_value_decoded, void* callback_context, AMQP_VALUE_DATA* value_data, bool is_internal, uint32_t depth, uint32_t* unbacked_item_count)
+static INTERNAL_DECODER_DATA* internal_decoder_create(ON_VALUE_DECODED on_value_decoded, void* callback_context, AMQP_VALUE_DATA* value_data, bool is_internal, uint32_t depth, uint32_t* undecoded_item_count)
 {
     INTERNAL_DECODER_DATA* internal_decoder_data;
 
@@ -4923,7 +4923,7 @@ static INTERNAL_DECODER_DATA* internal_decoder_create(ON_VALUE_DECODED on_value_
             internal_decoder_data->inner_decoder = NULL;
             internal_decoder_data->decode_to_value = value_data;
             internal_decoder_data->depth = depth;
-            internal_decoder_data->unbacked_item_count = unbacked_item_count;
+            internal_decoder_data->undecoded_item_count = undecoded_item_count;
         }
     }
 
@@ -4950,35 +4950,35 @@ static void inner_decoder_callback(void* context, AMQP_VALUE decoded_value);
  */
 static INTERNAL_DECODER_DATA* inner_decoder_create(INTERNAL_DECODER_DATA* parent_decoder, AMQP_VALUE_DATA* value_data)
 {
-    return internal_decoder_create(inner_decoder_callback, parent_decoder, value_data, true, parent_decoder->depth + 1, parent_decoder->unbacked_item_count);
+    return internal_decoder_create(inner_decoder_callback, parent_decoder, value_data, true, parent_decoder->depth + 1, parent_decoder->undecoded_item_count);
 }
 
 /**
- * @brief Reserves @p item_count items of a list, map (pairs) or array before allocating them.
+ * @brief Counts @p item_count undecoded items of a list, map (pairs) or array before allocating them.
  *
  * @details Items are allocated before their bytes are received, so nested compound headers and arrays of
  * constructor-only elements would otherwise allocate memory unrelated to the input size.
  *
  * @param internal_decoder_data The decoder of the compound value.
- * @param item_count The number of items to reserve.
- * @return 0 on success, non-zero if the top level value would exceed #MAX_AMQPVALUE_ITEM_COUNT unbacked items.
+ * @param item_count The number of items to count.
+ * @return 0 on success, non-zero if the top level value would exceed #MAX_AMQPVALUE_ITEM_COUNT undecoded items.
  */
-static int reserve_unbacked_items(INTERNAL_DECODER_DATA* internal_decoder_data, uint32_t item_count)
+static int count_undecoded_items(INTERNAL_DECODER_DATA* internal_decoder_data, uint32_t item_count)
 {
     int result;
-    uint32_t* unbacked_item_count = internal_decoder_data->unbacked_item_count;
+    uint32_t* undecoded_item_count = internal_decoder_data->undecoded_item_count;
 
-    /* Codes_SRS_AMQPVALUE_01_429: [amqpvalue_decode_bytes shall count the unbacked items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.] */
-    /* Codes_SRS_AMQPVALUE_01_430: [If a list, map or array header would raise the count of unbacked items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.] */
-    if (item_count > MAX_AMQPVALUE_ITEM_COUNT - *unbacked_item_count)
+    /* Codes_SRS_AMQPVALUE_01_429: [amqpvalue_decode_bytes shall count the undecoded items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.] */
+    /* Codes_SRS_AMQPVALUE_01_430: [If a list, map or array header would raise the count of undecoded items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.] */
+    if (item_count > MAX_AMQPVALUE_ITEM_COUNT - *undecoded_item_count)
     {
-        LogError("AMQP value exceeds %u items not backed by input bytes", (unsigned int)MAX_AMQPVALUE_ITEM_COUNT);
+        LogError("AMQP value exceeds %u undecoded items", (unsigned int)MAX_AMQPVALUE_ITEM_COUNT);
         internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
         result = MU_FAILURE;
     }
     else
     {
-        *unbacked_item_count += item_count;
+        *undecoded_item_count += item_count;
         result = 0;
     }
 
@@ -4986,16 +4986,16 @@ static int reserve_unbacked_items(INTERNAL_DECODER_DATA* internal_decoder_data, 
 }
 
 /**
- * @brief Releases one item reserved by reserve_unbacked_items() once that item has consumed input bytes.
+ * @brief Uncounts one item counted by count_undecoded_items() once it has been decoded from input bytes of its own.
  *
  * @param internal_decoder_data The decoder of the compound value.
  */
-static void release_unbacked_item(INTERNAL_DECODER_DATA* internal_decoder_data)
+static void uncount_decoded_item(INTERNAL_DECODER_DATA* internal_decoder_data)
 {
-    /* Codes_SRS_AMQPVALUE_01_431: [When an item has consumed input bytes, amqpvalue_decode_bytes shall remove it from the count of unbacked items.] */
-    if (*internal_decoder_data->unbacked_item_count > 0)
+    /* Codes_SRS_AMQPVALUE_01_431: [When an item has been decoded from input bytes of its own, amqpvalue_decode_bytes shall remove it from the count of undecoded items.] */
+    if (*internal_decoder_data->undecoded_item_count > 0)
     {
-        (*internal_decoder_data->unbacked_item_count)--;
+        (*internal_decoder_data->undecoded_item_count)--;
     }
 }
 
@@ -5101,8 +5101,8 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
             {
                 if (!internal_decoder_data->is_internal)
                 {
-                    /* Codes_SRS_AMQPVALUE_01_433: [amqpvalue_decode_bytes shall start the count of unbacked items at 0 for each top level value.] */
-                    *internal_decoder_data->unbacked_item_count = 0;
+                    /* Codes_SRS_AMQPVALUE_01_433: [amqpvalue_decode_bytes shall start the count of undecoded items at 0 for each top level value.] */
+                    *internal_decoder_data->undecoded_item_count = 0;
                 }
 
                 if ((internal_decoder_data->decode_to_value != NULL) && (!internal_decoder_data->is_internal))
@@ -6504,7 +6504,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         }
 
                         if (((internal_decoder_data->constructor_byte == 0xC0) || (internal_decoder_data->bytes_decoded == 4)) &&
-                            (reserve_unbacked_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.list_value.count) != 0))
+                            (count_undecoded_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.list_value.count) != 0))
                         {
                             result = MU_FAILURE;
                             size = 0;
@@ -6654,7 +6654,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 internal_decoder_data->bytes_decoded = 0;
 
                                 internal_decoder_data->decode_value_state.list_value_state.item++;
-                                release_unbacked_item(internal_decoder_data);
+                                uncount_decoded_item(internal_decoder_data);
                                 if (internal_decoder_data->decode_value_state.list_value_state.item == internal_decoder_data->decode_to_value->value.list_value.count)
                                 {
                                     internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
@@ -6728,7 +6728,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
 
                         /* pair_count holds the element count until it is halved below */
                         if (((internal_decoder_data->constructor_byte == 0xC1) || (internal_decoder_data->bytes_decoded == 4)) &&
-                            (reserve_unbacked_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.map_value.pair_count / 2) != 0))
+                            (count_undecoded_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.map_value.pair_count / 2) != 0))
                         {
                             result = MU_FAILURE;
                             size = 0;
@@ -6913,7 +6913,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 if (internal_decoder_data->decode_to_value->value.map_value.pairs[internal_decoder_data->decode_value_state.map_value_state.item].value != NULL)
                                 {
                                     internal_decoder_data->decode_value_state.map_value_state.item++;
-                                    release_unbacked_item(internal_decoder_data);
+                                    uncount_decoded_item(internal_decoder_data);
                                     if (internal_decoder_data->decode_value_state.map_value_state.item == internal_decoder_data->decode_to_value->value.map_value.pair_count)
                                     {
                                         internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
@@ -6991,7 +6991,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         }
 
                         if (((internal_decoder_data->constructor_byte == 0xE0) || (internal_decoder_data->bytes_decoded == 4)) &&
-                            (reserve_unbacked_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.array_value.count) != 0))
+                            (count_undecoded_items(internal_decoder_data, internal_decoder_data->decode_to_value->value.array_value.count) != 0))
                         {
                             result = MU_FAILURE;
                             size = 0;
@@ -7128,13 +7128,13 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 internal_decoder_data->decode_value_state.array_value_state.item++;
                                 if (is_constructor_without_data(internal_decoder_data->decode_value_state.array_value_state.constructor_byte))
                                 {
-                                    /* Codes_SRS_AMQPVALUE_01_432: [Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of unbacked items.] */
+                                    /* Codes_SRS_AMQPVALUE_01_432: [Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of undecoded items.] */
                                     /* Codes_SRS_AMQPVALUE_01_434: [amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.] */
                                     result = decode_array_items_without_data(internal_decoder_data);
                                 }
                                 else
                                 {
-                                    release_unbacked_item(internal_decoder_data);
+                                    uncount_decoded_item(internal_decoder_data);
                                     result = 0;
                                 }
 
@@ -7248,8 +7248,8 @@ AMQPVALUE_DECODER_HANDLE amqpvalue_decoder_create(ON_VALUE_DECODED on_value_deco
             else
             {
                 decoder_instance->decode_to_value->type = AMQP_TYPE_UNKNOWN;
-                decoder_instance->unbacked_item_count = 0;
-                decoder_instance->internal_decoder = internal_decoder_create(on_value_decoded, callback_context, decoder_instance->decode_to_value, false, 0, &decoder_instance->unbacked_item_count);
+                decoder_instance->undecoded_item_count = 0;
+                decoder_instance->internal_decoder = internal_decoder_create(on_value_decoded, callback_context, decoder_instance->decode_to_value, false, 0, &decoder_instance->undecoded_item_count);
                 if (decoder_instance->internal_decoder == NULL)
                 {
                     /* Codes_SRS_AMQPVALUE_01_313: [If creating the decoder fails, amqpvalue_decoder_create shall return NULL.] */

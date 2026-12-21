@@ -16692,7 +16692,7 @@ TEST_FUNCTION(amqpvalue_decode_sym32_with_size_exceeding_max_fails)
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [The items of lists, maps (pairs) and arrays that a top level value allocates before receiving their bytes shall not exceed MAX_AMQPVALUE_ITEM_COUNT (65536).] */
+/* Tests_SRS_AMQPVALUE_01_430: [If a list, map or array header would raise the count of unbacked items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_map32_headers_exceeding_unbacked_item_count_fails)
 {
     // arrange
@@ -16725,7 +16725,7 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_map32_headers_exceeding_unbacke
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [The limit shall apply to a top level value received over several amqpvalue_decode_bytes calls.] */
+/* Tests_SRS_AMQPVALUE_01_429: [amqpvalue_decode_bytes shall count the unbacked items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_list32_headers_fed_one_byte_at_a_time_fails)
 {
     // arrange
@@ -16762,7 +16762,7 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_list32_headers_fed_one_byte_at_
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [Array items whose constructor has no data bytes shall count against the limit after they are decoded.] */
+/* Tests_SRS_AMQPVALUE_01_432: [Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of unbacked items.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_list_of_null_arrays_exceeding_unbacked_item_count_fails)
 {
     // arrange
@@ -16796,7 +16796,7 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_list_of_null_arrays_exceeding_unbacked
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [Items that consumed input bytes shall not count against the limit.] */
+/* Tests_SRS_AMQPVALUE_01_431: [When an item has consumed input bytes, amqpvalue_decode_bytes shall remove it from the count of unbacked items.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_byte_backed_items_above_max_item_count_succeeds)
 {
     // arrange
@@ -16843,7 +16843,7 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_byte_backed_items_above_max_item_count
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [The limit shall apply to each top level value separately.] */
+/* Tests_SRS_AMQPVALUE_01_433: [amqpvalue_decode_bytes shall start the count of unbacked items at 0 for each top level value.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_consecutive_null_arrays_each_within_max_item_count_succeeds)
 {
     // arrange
@@ -16885,7 +16885,7 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_consecutive_null_arrays_each_within_ma
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_XXX: [The element constructor of an array whose items have no data bytes shall be consumed once.] */
+/* Tests_SRS_AMQPVALUE_01_434: [amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.] */
 TEST_FUNCTION(amqpvalue_decode_bytes_with_null_array_followed_by_value_fed_one_byte_at_a_time_decodes_both_values)
 {
     // arrange

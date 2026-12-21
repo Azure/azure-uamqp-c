@@ -4968,6 +4968,8 @@ static int reserve_unbacked_items(INTERNAL_DECODER_DATA* internal_decoder_data, 
     int result;
     uint32_t* unbacked_item_count = internal_decoder_data->unbacked_item_count;
 
+    /* Codes_SRS_AMQPVALUE_01_429: [amqpvalue_decode_bytes shall count the unbacked items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.] */
+    /* Codes_SRS_AMQPVALUE_01_430: [If a list, map or array header would raise the count of unbacked items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.] */
     if (item_count > MAX_AMQPVALUE_ITEM_COUNT - *unbacked_item_count)
     {
         LogError("AMQP value exceeds %u items not backed by input bytes", (unsigned int)MAX_AMQPVALUE_ITEM_COUNT);
@@ -4990,6 +4992,7 @@ static int reserve_unbacked_items(INTERNAL_DECODER_DATA* internal_decoder_data, 
  */
 static void release_unbacked_item(INTERNAL_DECODER_DATA* internal_decoder_data)
 {
+    /* Codes_SRS_AMQPVALUE_01_431: [When an item has consumed input bytes, amqpvalue_decode_bytes shall remove it from the count of unbacked items.] */
     if (*internal_decoder_data->unbacked_item_count > 0)
     {
         (*internal_decoder_data->unbacked_item_count)--;
@@ -5098,6 +5101,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
             {
                 if (!internal_decoder_data->is_internal)
                 {
+                    /* Codes_SRS_AMQPVALUE_01_433: [amqpvalue_decode_bytes shall start the count of unbacked items at 0 for each top level value.] */
                     *internal_decoder_data->unbacked_item_count = 0;
                 }
 
@@ -7124,6 +7128,8 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 internal_decoder_data->decode_value_state.array_value_state.item++;
                                 if (is_constructor_without_data(internal_decoder_data->decode_value_state.array_value_state.constructor_byte))
                                 {
+                                    /* Codes_SRS_AMQPVALUE_01_432: [Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of unbacked items.] */
+                                    /* Codes_SRS_AMQPVALUE_01_434: [amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.] */
                                     result = decode_array_items_without_data(internal_decoder_data);
                                 }
                                 else

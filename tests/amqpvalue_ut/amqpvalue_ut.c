@@ -9290,7 +9290,7 @@ TEST_FUNCTION(when_encoding_would_result_in_more_than_the_max_size_for_a_map_amq
 TEST_FUNCTION(amqpvalue_encode_array_empty_array_succeeds)
 {
     AMQP_VALUE source = amqpvalue_create_array();
-    unsigned char expected_bytes[] = { 0xE0, 0x01, 0x00 };
+    unsigned char expected_bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
     stringify_bytes(expected_bytes, sizeof(expected_bytes), expected_stringified);
     test_amqpvalue_encode(source, expected_stringified);
 }
@@ -10064,7 +10064,7 @@ TEST_FUNCTION(amqpvalue_get_encoded_size_with_empty_array_value_succeeds)
 {
     // arrange
     AMQP_VALUE source = amqpvalue_create_array();
-    test_amqpvalue_get_encoded_size(source, 3);
+    test_amqpvalue_get_encoded_size(source, 4);
 }
 
 /* Tests_SRS_AMQPVALUE_01_308: [amqpvalue_get_encoded_size shall fill in the encoded_size argument the number of bytes required to encode the given AMQP value.] */
@@ -16083,7 +16083,7 @@ TEST_FUNCTION(amqpvalue_decode_array_empty_array_succeeds)
     // arrange
     int result;
     AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xE0, 0x01, 0x00 };
+    unsigned char bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
     uint32_t item_count;
     umock_c_reset_all_calls();
 
@@ -16105,6 +16105,40 @@ TEST_FUNCTION(amqpvalue_decode_array_empty_array_succeeds)
 
     // cleanup
     amqpvalue_decoder_destroy(amqpvalue_decoder);
+
+    /* Tests_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the element constructor of an array that has no items.] */
+    {
+        /* list8 size 7, count 2, array8 size 2 count 0 constructor 0x40, ubyte 5: the constructor of the
+        empty array must be consumed, so the list holds the empty array and the ubyte */
+        unsigned char list_bytes[] = { 0xC0, 0x07, 0x02, 0xE0, 0x02, 0x00, 0x40, 0x50, 0x05 };
+        uint32_t list_item_count;
+        AMQP_VALUE second_item;
+        unsigned char ubyte_value = 0;
+
+        amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+        umock_c_reset_all_calls();
+        STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+
+        result = amqpvalue_decode_bytes(amqpvalue_decoder, list_bytes, sizeof(list_bytes));
+
+        ASSERT_ARE_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, 2, decoded_value_count);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_LIST, (int)amqpvalue_get_type(decoded_values[1]));
+        (void)amqpvalue_get_list_item_count(decoded_values[1], &list_item_count);
+        ASSERT_ARE_EQUAL(uint32_t, 2, list_item_count);
+        second_item = amqpvalue_get_list_item(decoded_values[1], 1);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_UBYTE, (int)amqpvalue_get_type(second_item));
+        (void)amqpvalue_get_ubyte(second_item, &ubyte_value);
+        ASSERT_ARE_EQUAL(uint8_t, 5, ubyte_value);
+        amqpvalue_destroy(second_item);
+        amqpvalue_decoder_destroy(amqpvalue_decoder);
+    }
 }
 
 /* Tests_SRS_AMQPVALUE_01_397: [1.6.24 array A sequence of values of a single type.] */
@@ -16114,7 +16148,7 @@ TEST_FUNCTION(amqpvalue_decode_array_0xE0_zero_items_succeeds)
     // arrange
     int result;
     AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xE0, 0x00, 0x00 };
+    unsigned char bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
     uint32_t item_count;
     umock_c_reset_all_calls();
 
@@ -16345,7 +16379,7 @@ TEST_FUNCTION(amqpvalue_decode_array_0xF0_zero_items_succeeds)
     // arrange
     int result;
     AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    unsigned char bytes[] = { 0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x40 };
     uint32_t item_count;
     umock_c_reset_all_calls();
 

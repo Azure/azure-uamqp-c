@@ -791,6 +791,17 @@ MOCKABLE_FUNCTION(, int, amqpvalue_decode_bytes, AMQPVALUE_DECODER_HANDLE, handl
 **SRS_AMQPVALUE_01_326: [**If any allocation failure occurs during decoding, amqpvalue_decode_bytes shall fail and return a non-zero value.**]**
 **SRS_AMQPVALUE_01_327: [**If not enough bytes have accumulated to decode a value, the on_value_decoded shall not be called.**]** 
 
+#### Undecoded items
+
+A list, map or array header states an item count, and the decoder allocates that many items before it has received their bytes. An item is **undecoded** from that allocation until it has been decoded from input bytes of its own. Since a header of a few bytes can claim many items, undecoded items are memory that the input has not paid for, so they are bounded per top level value. Items of an array whose element constructor has no data bytes share that one constructor byte, so they stay undecoded.
+
+**SRS_AMQPVALUE_01_429: [**amqpvalue_decode_bytes shall count the undecoded items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.**]**
+**SRS_AMQPVALUE_01_430: [**If a list, map or array header would raise the count of undecoded items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.**]**
+**SRS_AMQPVALUE_01_431: [**When an item has been decoded from input bytes of its own, amqpvalue_decode_bytes shall remove it from the count of undecoded items.**]**
+**SRS_AMQPVALUE_01_432: [**Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of undecoded items.**]**
+**SRS_AMQPVALUE_01_433: [**amqpvalue_decode_bytes shall start the count of undecoded items at 0 for each top level value.**]**
+**SRS_AMQPVALUE_01_434: [**amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.**]**
+
 ### Encoding ISO section
 
 Primitive Type Definitions

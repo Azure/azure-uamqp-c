@@ -16692,4 +16692,239 @@ TEST_FUNCTION(amqpvalue_decode_sym32_with_size_exceeding_max_fails)
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
+/* Tests_SRS_AMQPVALUE_01_430: [If a list, map or array header would raise the count of undecoded items above MAX_AMQPVALUE_ITEM_COUNT (65536), amqpvalue_decode_bytes shall fail and return a non-zero value.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_map32_headers_exceeding_undecoded_item_count_fails)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // map32 header with 131072 elements (65536 pairs); the first key of each map is the next map header
+    unsigned char map32_header[] = { 0xD1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00 };
+    unsigned char bytes[sizeof(map32_header) * 128];
+    size_t i;
+    int result;
+    for (i = 0; i < 128; i++)
+    {
+        (void)memcpy(bytes + (i * sizeof(map32_header)), map32_header, sizeof(map32_header));
+    }
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, sizeof(bytes));
+
+    // assert
+    ASSERT_ARE_NOT_EQUAL(int, 0, result);
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_429: [amqpvalue_decode_bytes shall count the undecoded items of the top level value being decoded: list items, map pairs and array items, at all nesting levels, across calls.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_nested_list32_headers_fed_one_byte_at_a_time_fails)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // list32 header with 65536 items; the first item of each list is the next list header
+    unsigned char list32_header[] = { 0xD0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00 };
+    unsigned char bytes[sizeof(list32_header) * 128];
+    size_t i;
+    int result = 0;
+    for (i = 0; i < 128; i++)
+    {
+        (void)memcpy(bytes + (i * sizeof(list32_header)), list32_header, sizeof(list32_header));
+    }
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    for (i = 0; (i < sizeof(bytes)) && (result == 0); i++)
+    {
+        result = amqpvalue_decode_bytes(amqpvalue_decoder, &bytes[i], 1);
+    }
+
+    // assert
+    ASSERT_ARE_NOT_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, sizeof(list32_header) * 2, i);
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_432: [Array items whose element constructor has no data bytes (0x40 to 0x45) shall stay in the count of undecoded items.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_list_of_null_arrays_exceeding_undecoded_item_count_fails)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // list8 of 3 items: two array32 of 32768 nulls and a null
+    unsigned char bytes[] =
+    {
+        0xC0, 0x16, 0x03,
+        0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x80, 0x00, 0x40,
+        0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x80, 0x00, 0x40,
+        0x40
+    };
+    int result;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, sizeof(bytes));
+
+    // assert
+    ASSERT_ARE_NOT_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, 0, decoded_value_count);
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_431: [When an item has been decoded from input bytes of its own, amqpvalue_decode_bytes shall remove it from the count of undecoded items.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_items_decoded_from_bytes_above_max_item_count_succeeds)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // list32 of 3 list32 of 30000 nulls each: 90003 items in total
+    const uint32_t inner_item_count = 30000;
+    const size_t inner_list_size = 9 + inner_item_count;
+    const size_t payload_size = 9 + (3 * inner_list_size);
+    unsigned char inner_list_header[] = { 0xD0, 0x00, 0x00, 0x75, 0x34, 0x00, 0x00, 0x75, 0x30 };
+    unsigned char outer_list_header[] = { 0xD0, 0x00, 0x01, 0x5F, 0xAF, 0x00, 0x00, 0x00, 0x03 };
+    unsigned char* bytes = (unsigned char*)malloc(payload_size);
+    size_t i;
+    uint32_t item_count;
+    int result;
+    ASSERT_IS_NOT_NULL(bytes);
+    (void)memcpy(bytes, outer_list_header, sizeof(outer_list_header));
+    for (i = 0; i < 3; i++)
+    {
+        unsigned char* inner_list = bytes + 9 + (i * inner_list_size);
+        (void)memcpy(inner_list, inner_list_header, sizeof(inner_list_header));
+        (void)memset(inner_list + 9, 0x40, inner_item_count);
+    }
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, payload_size);
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+    ASSERT_ARE_EQUAL(int, 0, amqpvalue_get_list_item_count(decoded_values[0], &item_count));
+    ASSERT_ARE_EQUAL(uint32_t, 3, item_count);
+
+    // cleanup
+    free(bytes);
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_433: [amqpvalue_decode_bytes shall start the count of undecoded items at 0 for each top level value.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_consecutive_null_arrays_each_within_max_item_count_succeeds)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // two top level array32 of 40000 nulls
+    unsigned char bytes[] =
+    {
+        0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x9C, 0x40, 0x40,
+        0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x9C, 0x40, 0x40
+    };
+    size_t i;
+    uint32_t item_count;
+    int result;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, sizeof(bytes));
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, 2, decoded_value_count);
+    for (i = 0; i < decoded_value_count; i++)
+    {
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[i]));
+        ASSERT_ARE_EQUAL(int, 0, amqpvalue_get_array_item_count(decoded_values[i], &item_count));
+        ASSERT_ARE_EQUAL(uint32_t, 40000, item_count);
+    }
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_434: [amqpvalue_decode_bytes shall consume the element constructor of an array whose items have no data bytes once.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_null_array_followed_by_value_fed_one_byte_at_a_time_decodes_both_values)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    // array8 of 3 nulls, then ubyte 7
+    unsigned char bytes[] = { 0xE0, 0x01, 0x03, 0x40, 0x50, 0x07 };
+    size_t i;
+    uint32_t item_count;
+    unsigned char ubyte_value;
+    int result = 0;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    for (i = 0; (i < sizeof(bytes)) && (result == 0); i++)
+    {
+        result = amqpvalue_decode_bytes(amqpvalue_decoder, &bytes[i], 1);
+    }
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, 2, decoded_value_count);
+    ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[0]));
+    ASSERT_ARE_EQUAL(int, 0, amqpvalue_get_array_item_count(decoded_values[0], &item_count));
+    ASSERT_ARE_EQUAL(uint32_t, 3, item_count);
+    ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_UBYTE, (int)amqpvalue_get_type(decoded_values[1]));
+    ASSERT_ARE_EQUAL(int, 0, amqpvalue_get_ubyte(decoded_values[1], &ubyte_value));
+    ASSERT_ARE_EQUAL(int, 7, (int)ubyte_value);
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
 END_TEST_SUITE(amqpvalue_ut)

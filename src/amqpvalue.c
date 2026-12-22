@@ -105,6 +105,7 @@ typedef enum DECODE_ARRAY_STEP_TAG
 {
     DECODE_ARRAY_STEP_SIZE,
     DECODE_ARRAY_STEP_COUNT,
+    DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR,
     DECODE_ARRAY_STEP_ITEMS
 } DECODE_ARRAY_STEP;
 
@@ -4234,7 +4235,8 @@ static int amqpvalue_get_encoded_array_size(AMQP_VALUE* items, uint32_t count, u
         }
         else
         {
-            if (*encoded_size > count)
+            /* Codes_SRS_AMQPVALUE_01_436: [The encoded size of an array shall include a single element constructor byte, also when the array has no items.] */
+            if ((*encoded_size > count) || (count == 0))
             {
                 /* Include a single constructor byte in the size calculation where array items require a constructor. */
                 (*encoded_size)++;
@@ -4297,7 +4299,14 @@ static int encode_array_value(AMQPVALUE_ENCODER_OUTPUT encoder_output, void* con
     {
         bool first_element = true;
 
-        for (i = 0; i < count; i++)
+        /* Codes_SRS_AMQPVALUE_01_437: [An array with no items shall be encoded with its element constructor byte, so that a decoder can consume it.] */
+        if ((count == 0) && (output_byte(encoder_output, context, 0x40) != 0))
+        {
+            LogError("Could not encode the element constructor of an empty array");
+            result = MU_FAILURE;
+        }
+
+        for (i = 0; (result == 0) && (i < count); i++)
         {
             if (amqpvalue_encode_array_item(items[i], first_element, encoder_output, context) != 0)
             {
@@ -7002,10 +7011,22 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         {
                             if (internal_decoder_data->decode_to_value->value.array_value.count == 0)
                             {
-                                internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
+                                /* Codes_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the element constructor of an array that has no items.] */
+                                if (size == 0)
+                                {
+                                    internal_decoder_data->decode_value_state.array_value_state.array_value_state = DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR;
+                                    result = 0;
+                                }
+                                else
+                                {
+                                    buffer++;
+                                    size--;
 
-                                internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
-                                result = 0;
+                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
+
+                                    internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
+                                    result = 0;
+                                }
                             }
                             else
                             {
@@ -7038,9 +7059,21 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             {
                                 if (internal_decoder_data->decode_to_value->value.array_value.count == 0)
                                 {
-                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
-                                    internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
-                                    result = 0;
+                                    /* Codes_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the element constructor of an array that has no items.] */
+                                    if (size == 0)
+                                    {
+                                        internal_decoder_data->decode_value_state.array_value_state.array_value_state = DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR;
+                                        result = 0;
+                                    }
+                                    else
+                                    {
+                                        buffer++;
+                                        size--;
+
+                                        internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
+                                        internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
+                                        result = 0;
+                                    }
                                 }
                                 else
                                 {
@@ -7071,6 +7104,16 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 result = 0;
                             }
                         }
+                        break;
+
+                    case DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR:
+                        /* Codes_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the element constructor of an array that has no items.] */
+                        buffer++;
+                        size--;
+
+                        internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
+                        internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
+                        result = 0;
                         break;
 
                     case DECODE_ARRAY_STEP_ITEMS:

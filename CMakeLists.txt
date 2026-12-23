@@ -236,6 +236,7 @@ set(uamqp_h_files
 
 set(uamqp_c_files
     ./src/amqp_definitions.c
+    ./src/amqp_flow_control.h
     ./src/amqp_frame_codec.c
     ./src/amqp_management.c
     ./src/amqpvalue.c

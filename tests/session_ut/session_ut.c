@@ -12,7 +12,9 @@
 #include "macro_utils/macro_utils.h"
 #include "testrunnerswitcher.h"
 #include "umock_c/umock_c.h"
+#include "umock_c/umocktypes_bool.h"
 #include "umock_c/umocktypes_charptr.h"
+#include "umock_c/umocktypes_stdint.h"
 
 static void* my_gballoc_malloc(size_t size)
 {
@@ -78,17 +80,21 @@ static TEST_PERFORMATIVE_TYPE incoming_performative_type;
 static handle incoming_performative_remote_handle;
 static const char* incoming_attach_link_name;
 static bool incoming_flow_has_handle;
+static bool incoming_flow_has_next_incoming_id;
 static bool incoming_flow_echo;
+static uint32_t incoming_flow_window;
 static void* last_frame_received_context;
 static size_t frame_received_count;
 static size_t sent_flow_count;
 static uint32_t last_created_flow_incoming_window;
+static SESSION_STATE last_session_state;
 
 MOCK_FUNCTION_WITH_CODE(, void, test_frame_received_callback, void*, context, AMQP_VALUE, performative, uint32_t, frame_payload_size, const unsigned char*, payload_bytes)
     last_frame_received_context = context;
     frame_received_count++;
 MOCK_FUNCTION_END();
 MOCK_FUNCTION_WITH_CODE(, void, test_on_session_state_changed, void*, context, SESSION_STATE, new_session_state, SESSION_STATE, previous_session_state)
+    last_session_state = new_session_state;
 MOCK_FUNCTION_END();
 MOCK_FUNCTION_WITH_CODE(, void, test_on_flow_on, void*, context)
 MOCK_FUNCTION_END();
@@ -254,10 +260,15 @@ static int my_flow_get_transfer_number(FLOW_HANDLE flow, transfer_number* value)
     return 0;
 }
 
+static int my_flow_get_next_incoming_id(FLOW_HANDLE flow, transfer_number* value)
+{
+    return incoming_flow_has_next_incoming_id ? my_flow_get_transfer_number(flow, value) : MU_FAILURE;
+}
+
 static int my_flow_get_incoming_window(FLOW_HANDLE flow, uint32_t* incoming_window_value)
 {
     (void)flow;
-    *incoming_window_value = 0;
+    *incoming_window_value = incoming_flow_window;
     return 0;
 }
 
@@ -298,6 +309,10 @@ TEST_SUITE_INITIALIZE(suite_init)
 
     result = umocktypes_charptr_register_types();
     ASSERT_ARE_EQUAL(int, 0, result);
+    result = umocktypes_bool_register_types();
+    ASSERT_ARE_EQUAL(int, 0, result);
+    result = umocktypes_stdint_register_types();
+    ASSERT_ARE_EQUAL(int, 0, result);
 
     REGISTER_GLOBAL_MOCK_HOOK(gballoc_malloc, my_gballoc_malloc);
     REGISTER_GLOBAL_MOCK_HOOK(gballoc_calloc, my_gballoc_calloc);
@@ -331,7 +346,7 @@ TEST_SUITE_INITIALIZE(suite_init)
     REGISTER_GLOBAL_MOCK_HOOK(attach_get_properties, my_attach_get_properties);
     REGISTER_GLOBAL_MOCK_HOOK(detach_get_handle, my_detach_get_handle);
     REGISTER_GLOBAL_MOCK_HOOK(flow_get_handle, my_flow_get_handle);
-    REGISTER_GLOBAL_MOCK_HOOK(flow_get_next_incoming_id, my_flow_get_transfer_number);
+    REGISTER_GLOBAL_MOCK_HOOK(flow_get_next_incoming_id, my_flow_get_next_incoming_id);
     REGISTER_GLOBAL_MOCK_HOOK(flow_get_next_outgoing_id, my_flow_get_transfer_number);
     REGISTER_GLOBAL_MOCK_HOOK(flow_get_incoming_window, my_flow_get_incoming_window);
     REGISTER_GLOBAL_MOCK_HOOK(flow_get_echo, my_flow_get_echo);
@@ -340,9 +355,16 @@ TEST_SUITE_INITIALIZE(suite_init)
     REGISTER_GLOBAL_MOCK_HOOK(amqpvalue_get_transfer, my_amqpvalue_get_transfer);
     REGISTER_GLOBAL_MOCK_HOOK(transfer_get_handle, my_transfer_get_handle);
 
+    REGISTER_UMOCK_ALIAS_TYPE(BEGIN_HANDLE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(TRANSFER_HANDLE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(transfer_number, uint32_t);
+    REGISTER_UMOCK_ALIAS_TYPE(handle, uint32_t);
+    REGISTER_UMOCK_ALIAS_TYPE(SESSION_STATE, int);
     REGISTER_UMOCK_ALIAS_TYPE(SESSION_HANDLE, void*);
     REGISTER_UMOCK_ALIAS_TYPE(CONNECTION_HANDLE, void*);
     REGISTER_UMOCK_ALIAS_TYPE(ENDPOINT_HANDLE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(AMQP_VALUE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(ATTACH_HANDLE, void*);
 }
 
 TEST_SUITE_CLEANUP(suite_cleanup)
@@ -363,11 +385,14 @@ TEST_FUNCTION_INITIALIZE(method_init)
 
     incoming_performative_type = TEST_PERFORMATIVE_TYPE_NONE;
     incoming_flow_has_handle = true;
+    incoming_flow_has_next_incoming_id = true;
     incoming_flow_echo = false;
+    incoming_flow_window = 0;
     last_frame_received_context = NULL;
     frame_received_count = 0;
     sent_flow_count = 0;
     last_created_flow_incoming_window = 0;
+    last_session_state = SESSION_STATE_UNMAPPED;
 }
 
 TEST_FUNCTION_CLEANUP(method_cleanup)
@@ -1237,6 +1262,71 @@ TEST_FUNCTION(detach_on_a_remote_handle_reused_after_peer_detach_is_routed_to_th
 }
 
 /* Incoming session flow */
+
+/* Tests_S_R_S_SESSION_01_065: [Only transfers within the advertised incoming window shall be sent when FLOW updates the window.] */
+TEST_FUNCTION(session_flow_without_next_incoming_id_counts_outstanding_transfers)
+{
+    LINK_ENDPOINT_HANDLE first_link_endpoint;
+    LINK_ENDPOINT_HANDLE second_link_endpoint;
+    SESSION_HANDLE session = create_session_with_two_link_endpoints(3, &first_link_endpoint, &second_link_endpoint);
+    BEGIN_HANDLE begin = (BEGIN_HANDLE)0x7005;
+    uint32_t window = 1;
+    transfer_number peer_initial_id = 0;
+    uint32_t frame_size = 512;
+    size_t encoded_size = 16;
+    delivery_number delivery_id;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(begin_create(0, 1, 1)).SetReturn(begin);
+    STRICT_EXPECTED_CALL(begin_set_handle_max(begin, UINT32_MAX)).SetReturn(0);
+    STRICT_EXPECTED_CALL(amqpvalue_create_begin(begin)).SetReturn(TEST_BEGIN_PERFORMATIVE);
+    saved_connection_state_changed_callback(saved_callback_context, CONNECTION_STATE_OPENED, CONNECTION_STATE_OPEN_SENT);
+    ASSERT_ARE_EQUAL(int, SESSION_STATE_BEGIN_SENT, last_session_state);
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(amqpvalue_get_inplace_descriptor(TEST_BEGIN_PERFORMATIVE));
+    STRICT_EXPECTED_CALL(is_begin_type_by_descriptor(TEST_DESCRIPTOR_AMQP_VALUE)).SetReturn(true);
+    STRICT_EXPECTED_CALL(amqpvalue_get_begin(TEST_BEGIN_PERFORMATIVE, IGNORED_ARG))
+        .CopyOutArgumentBuffer(2, &begin, sizeof(begin));
+    STRICT_EXPECTED_CALL(begin_get_incoming_window(begin, IGNORED_ARG))
+        .CopyOutArgumentBuffer(2, &window, sizeof(window));
+    STRICT_EXPECTED_CALL(begin_get_next_outgoing_id(begin, IGNORED_ARG))
+        .CopyOutArgumentBuffer(2, &peer_initial_id, sizeof(peer_initial_id));
+    saved_frame_received_callback(saved_callback_context, TEST_BEGIN_PERFORMATIVE, 0, NULL);
+    ASSERT_ARE_EQUAL(int, SESSION_STATE_MAPPED, last_session_state);
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(transfer_set_handle(test_transfer_handle, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(transfer_set_delivery_id(test_transfer_handle, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(transfer_set_more(test_transfer_handle, false));
+    STRICT_EXPECTED_CALL(amqpvalue_create_transfer(test_transfer_handle)).SetReturn(TEST_DESCRIBED_AMQP_VALUE);
+    STRICT_EXPECTED_CALL(connection_get_remote_max_frame_size(TEST_CONNECTION_HANDLE, IGNORED_ARG))
+        .CopyOutArgumentBuffer(2, &frame_size, sizeof(frame_size));
+    STRICT_EXPECTED_CALL(amqpvalue_get_encoded_size(TEST_DESCRIBED_AMQP_VALUE, IGNORED_ARG))
+        .CopyOutArgumentBuffer(2, &encoded_size, sizeof(encoded_size));
+    ASSERT_ARE_EQUAL(int, SESSION_SEND_TRANSFER_OK,
+        session_send_transfer(first_link_endpoint, test_transfer_handle, NULL, 0, &delivery_id, NULL, NULL));
+
+    umock_c_reset_all_calls();
+    incoming_flow_has_handle = false;
+    incoming_flow_has_next_incoming_id = false;
+    incoming_flow_window = window;
+    deliver_peer_performative(TEST_PERFORMATIVE_TYPE_FLOW, 0, NULL);
+
+    ASSERT_ARE_EQUAL(int, SESSION_SEND_TRANSFER_BUSY,
+        session_send_transfer(first_link_endpoint, test_transfer_handle, NULL, 0, &delivery_id, NULL, NULL));
+
+    incoming_flow_has_next_incoming_id = true;
+    incoming_flow_window = 0;
+    deliver_peer_performative(TEST_PERFORMATIVE_TYPE_FLOW, 0, NULL);
+    ASSERT_ARE_EQUAL(int, SESSION_SEND_TRANSFER_BUSY,
+        session_send_transfer(first_link_endpoint, test_transfer_handle, NULL, 0, &delivery_id, NULL, NULL));
+
+    session_destroy_link_endpoint(first_link_endpoint);
+    session_destroy_link_endpoint(first_link_endpoint);
+    session_destroy_link_endpoint(second_link_endpoint);
+    session_destroy(session);
+}
 
 TEST_FUNCTION(session_flow_with_echo_from_the_peer_is_answered_with_a_session_flow)
 {

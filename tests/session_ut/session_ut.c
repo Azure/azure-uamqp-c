@@ -343,6 +343,8 @@ TEST_SUITE_INITIALIZE(suite_init)
     REGISTER_UMOCK_ALIAS_TYPE(SESSION_HANDLE, void*);
     REGISTER_UMOCK_ALIAS_TYPE(CONNECTION_HANDLE, void*);
     REGISTER_UMOCK_ALIAS_TYPE(ENDPOINT_HANDLE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(AMQP_VALUE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(ATTACH_HANDLE, void*);
 }
 
 TEST_SUITE_CLEANUP(suite_cleanup)
@@ -1158,6 +1160,36 @@ static SESSION_HANDLE create_session_with_two_link_endpoints(handle first_remote
     deliver_peer_performative(TEST_PERFORMATIVE_TYPE_ATTACH, first_remote_handle, "first_link");
 
     return session;
+}
+
+/* Tests_S_R_S_SESSION_01_064: [An incoming ATTACH that uses an already mapped input handle shall close the connection with amqp:session:handle-in-use.] */
+TEST_FUNCTION(attach_rejects_an_input_handle_still_owned_by_another_link)
+{
+    LINK_ENDPOINT_HANDLE first_link_endpoint;
+    LINK_ENDPOINT_HANDLE second_link_endpoint;
+    SESSION_HANDLE session = create_session_with_two_link_endpoints(3, &first_link_endpoint, &second_link_endpoint);
+    frame_received_count = 0;
+    umock_c_reset_all_calls();
+
+    STRICT_EXPECTED_CALL(amqpvalue_get_inplace_descriptor(TEST_DESCRIBED_AMQP_VALUE));
+    STRICT_EXPECTED_CALL(is_begin_type_by_descriptor(TEST_DESCRIPTOR_AMQP_VALUE));
+    STRICT_EXPECTED_CALL(is_attach_type_by_descriptor(TEST_DESCRIPTOR_AMQP_VALUE));
+    STRICT_EXPECTED_CALL(amqpvalue_get_attach(TEST_DESCRIBED_AMQP_VALUE, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(attach_get_name(IGNORED_ARG, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(attach_get_role(IGNORED_ARG, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(attach_get_handle(IGNORED_ARG, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(connection_close(TEST_CONNECTION_HANDLE, session_error_handle_in_use, IGNORED_ARG, NULL));
+    STRICT_EXPECTED_CALL(attach_destroy(IGNORED_ARG));
+
+    deliver_peer_performative(TEST_PERFORMATIVE_TYPE_ATTACH, 3, "second_link");
+
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+    ASSERT_ARE_EQUAL(size_t, 0, frame_received_count);
+
+    session_destroy_link_endpoint(first_link_endpoint);
+    session_destroy_link_endpoint(first_link_endpoint);
+    session_destroy_link_endpoint(second_link_endpoint);
+    session_destroy(session);
 }
 
 TEST_FUNCTION(flow_on_a_remote_handle_reused_after_peer_detach_is_routed_to_the_new_link_endpoint)

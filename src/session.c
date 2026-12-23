@@ -473,6 +473,7 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
         else
         {
             role role;
+            handle remote_handle;
             AMQP_VALUE source;
             AMQP_VALUE target;
             fields properties;
@@ -484,6 +485,18 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
             else if (attach_get_role(attach_handle, &role) != 0)
             {
                 end_session_with_error(session_instance, "amqp:decode-error", "Cannot get link role from ATTACH frame");
+            }
+            else if (attach_get_handle(attach_handle, &remote_handle) != 0)
+            {
+                end_session_with_error(session_instance, "amqp:decode-error", "Cannot get input handle from ATTACH frame");
+            }
+            else if (find_link_endpoint_by_input_handle(session_instance, remote_handle) != NULL)
+            {
+                /* Codes_S_R_S_SESSION_01_064: [An incoming ATTACH that uses an already mapped input handle shall close the connection with amqp:session:handle-in-use.] */
+                if (connection_close(session_instance->connection, session_error_handle_in_use, "ATTACH input handle is already in use", NULL) != 0)
+                {
+                    LogError("Cannot close connection after receiving an ATTACH with a handle in use");
+                }
             }
             else
             {
@@ -513,12 +526,9 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
                         {
                             end_session_with_error(session_instance, "amqp:internal-error", "Cannot create link endpoint");
                         }
-                        else if (attach_get_handle(attach_handle, &new_link_endpoint->input_handle) != 0)
-                        {
-                            end_session_with_error(session_instance, "amqp:decode-error", "Cannot get input handle from ATTACH frame");
-                        }
                         else
                         {
+                            new_link_endpoint->input_handle = remote_handle;
                             new_link_endpoint->is_input_handle_mapped = true;
                             new_link_endpoint->link_endpoint_state = LINK_ENDPOINT_STATE_ATTACHED;
 
@@ -540,25 +550,19 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
                 }
                 else if (link_endpoint->link_endpoint_state != LINK_ENDPOINT_STATE_DETACHING)
                 {
-                    if (attach_get_handle(attach_handle, &link_endpoint->input_handle) != 0)
-                    {
-                        end_session_with_error(session_instance, "amqp:decode-error", "Cannot get input handle from ATTACH frame");
-                    }
-                    else
-                    {
-                        link_endpoint->is_input_handle_mapped = true;
-                        link_endpoint->link_endpoint_state = LINK_ENDPOINT_STATE_ATTACHED;
+                    link_endpoint->input_handle = remote_handle;
+                    link_endpoint->is_input_handle_mapped = true;
+                    link_endpoint->link_endpoint_state = LINK_ENDPOINT_STATE_ATTACHED;
 
-                        if (session_instance->on_link_attached != NULL)
+                    if (session_instance->on_link_attached != NULL)
+                    {
+                        if (!session_instance->on_link_attached(session_instance->on_link_attached_callback_context, link_endpoint, name, role, source, target, properties))
                         {
-                            if (!session_instance->on_link_attached(session_instance->on_link_attached_callback_context, link_endpoint, name, role, source, target, properties))
-                            {
-                                link_endpoint->link_endpoint_state = LINK_ENDPOINT_STATE_DETACHING;
-                            }
+                            link_endpoint->link_endpoint_state = LINK_ENDPOINT_STATE_DETACHING;
                         }
-
-                        link_endpoint->frame_received_callback(link_endpoint->callback_context, performative, payload_size, payload_bytes);
                     }
+
+                    link_endpoint->frame_received_callback(link_endpoint->callback_context, performative, payload_size, payload_bytes);
                 }
             }
 

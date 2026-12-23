@@ -165,6 +165,8 @@ Figure 2.28: Simultaneous Session End Sequence
 
 **S_R_S_SESSION_01_010: [**When a session is unable to process input, it MUST indicate this by issuing an END with an appropriate error indicating the cause of the problem.**]** **S_R_S_SESSION_01_011: [**It MUST then proceed to discard all incoming frames from the remote endpoint until receiving the remote endpoint's corresponding end frame.**]** 
 
+**S_R_S_SESSION_01_064: [** An incoming ATTACH that uses an already mapped input handle shall close the connection with `amqp:session:handle-in-use` without changing the existing mapping or notifying a link of the ATTACH (AMQP 1.0, section 2.7.3). **]**
+
 ...
 
 Figure 2.29: Session Error Sequence

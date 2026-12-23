@@ -6007,6 +6007,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         if (internal_decoder_data->decode_to_value->value.binary_value.length == 0)
                         {
                             internal_decoder_data->decode_to_value->value.binary_value.bytes = NULL;
+                            internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                             /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                             /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */
@@ -6074,6 +6075,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             if (internal_decoder_data->decode_to_value->value.binary_value.length == 0)
                             {
                                 internal_decoder_data->decode_to_value->value.binary_value.bytes = NULL;
+                                internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                                 /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                                 /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */
@@ -6171,6 +6173,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             if (internal_decoder_data->decode_value_state.string_value_state.length == 0)
                             {
                                 internal_decoder_data->decode_to_value->value.string_value.chars[0] = '\0';
+                                internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                                 /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                                 /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */
@@ -6246,6 +6249,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 if (internal_decoder_data->decode_value_state.string_value_state.length == 0)
                                 {
                                     internal_decoder_data->decode_to_value->value.string_value.chars[0] = '\0';
+                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                                     /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                                     /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */
@@ -6324,6 +6328,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             if (internal_decoder_data->decode_value_state.symbol_value_state.length == 0)
                             {
                                 internal_decoder_data->decode_to_value->value.symbol_value.chars[0] = '\0';
+                                internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                                 /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                                 /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */
@@ -6399,6 +6404,7 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                                 if (internal_decoder_data->decode_value_state.symbol_value_state.length == 0)
                                 {
                                     internal_decoder_data->decode_to_value->value.symbol_value.chars[0] = '\0';
+                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
 
                                     /* Codes_SRS_AMQPVALUE_01_323: [When enough bytes have been processed for a valid amqp value, the on_value_decoded passed in amqpvalue_decoder_create shall be called.] */
                                     /* Codes_SRS_AMQPVALUE_01_324: [The decoded amqp value shall be passed to on_value_decoded.] */

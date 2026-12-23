@@ -16927,4 +16927,87 @@ TEST_FUNCTION(amqpvalue_decode_bytes_with_null_array_followed_by_value_fed_one_b
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
+// vbin8, vbin32, str8, str32, sym8 and sym32 of length 0, then null
+static const unsigned char zero_length_values_followed_by_null[] =
+{
+    0xA0, 0x00,
+    0xB0, 0x00, 0x00, 0x00, 0x00,
+    0xA1, 0x00,
+    0xB1, 0x00, 0x00, 0x00, 0x00,
+    0xA3, 0x00,
+    0xB3, 0x00, 0x00, 0x00, 0x00,
+    0x40
+};
+
+static void assert_zero_length_values_followed_by_null_decoded_once(void)
+{
+    static const AMQP_TYPE expected_types[] =
+    {
+        AMQP_TYPE_BINARY, AMQP_TYPE_BINARY, AMQP_TYPE_STRING, AMQP_TYPE_STRING, AMQP_TYPE_SYMBOL, AMQP_TYPE_SYMBOL, AMQP_TYPE_NULL
+    };
+    size_t i;
+
+    ASSERT_ARE_EQUAL(size_t, sizeof(expected_types) / sizeof(expected_types[0]), decoded_value_count);
+    for (i = 0; i < decoded_value_count; i++)
+    {
+        ASSERT_ARE_EQUAL(int, (int)expected_types[i], (int)amqpvalue_get_type(decoded_values[i]));
+    }
+}
+
+/* Tests_SRS_AMQPVALUE_01_438: [amqpvalue_decode_bytes shall call on_value_decoded once per decoded value, including binary, string and symbol values of length 0.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_zero_length_values_followed_by_null_decodes_each_value_once)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    int result;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, zero_length_values_followed_by_null, sizeof(zero_length_values_followed_by_null));
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    assert_zero_length_values_followed_by_null_decoded_once();
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_438: [amqpvalue_decode_bytes shall call on_value_decoded once per decoded value, including binary, string and symbol values of length 0.] */
+TEST_FUNCTION(amqpvalue_decode_bytes_with_zero_length_values_followed_by_null_fed_one_byte_at_a_time_decodes_each_value_once)
+{
+    // arrange
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    size_t i;
+    int result = 0;
+
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG))
+        .IgnoreAllCalls();
+
+    // act
+    for (i = 0; (i < sizeof(zero_length_values_followed_by_null)) && (result == 0); i++)
+    {
+        result = amqpvalue_decode_bytes(amqpvalue_decoder, &zero_length_values_followed_by_null[i], 1);
+    }
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    assert_zero_length_values_followed_by_null_decoded_once();
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
 END_TEST_SUITE(amqpvalue_ut)

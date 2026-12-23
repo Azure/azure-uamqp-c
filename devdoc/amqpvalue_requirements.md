@@ -790,6 +790,7 @@ MOCKABLE_FUNCTION(, int, amqpvalue_decode_bytes, AMQPVALUE_DECODER_HANDLE, handl
 **SRS_AMQPVALUE_01_325: [**Also the context stored in amqpvalue_decoder_create shall be passed to the on_value_decoded callback.**]**
 **SRS_AMQPVALUE_01_326: [**If any allocation failure occurs during decoding, amqpvalue_decode_bytes shall fail and return a non-zero value.**]**
 **SRS_AMQPVALUE_01_327: [**If not enough bytes have accumulated to decode a value, the on_value_decoded shall not be called.**]** 
+**SRS_AMQPVALUE_01_438: [**amqpvalue_decode_bytes shall call on_value_decoded once per decoded value, including binary, string and symbol values of length 0.**]**
 
 #### Undecoded items
 

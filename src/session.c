@@ -10,6 +10,7 @@
 #include "azure_uamqp_c/connection.h"
 #include "azure_uamqp_c/amqp_definitions.h"
 #include "azure_c_shared_utility/safe_math.h"
+#include "amqp_flow_control.h"
 
 typedef enum LINK_ENDPOINT_STATE_TAG
 {
@@ -51,6 +52,7 @@ typedef struct SESSION_INSTANCE_TAG
 
     /* Codes_S_R_S_SESSION_01_016: [next-outgoing-id The next-outgoing-id is the transfer-id to assign to the next transfer frame.] */
     transfer_number next_outgoing_id;
+    transfer_number initial_outgoing_id;
     transfer_number next_incoming_id;
     uint32_t desired_incoming_window;
     uint32_t incoming_window;
@@ -224,7 +226,8 @@ static void end_session_with_error(SESSION_INSTANCE* session_instance, const cha
 static int send_begin(SESSION_INSTANCE* session_instance)
 {
     int result;
-    BEGIN_HANDLE begin = begin_create(session_instance->next_outgoing_id, session_instance->incoming_window, session_instance->outgoing_window);
+    transfer_number initial_outgoing_id = session_instance->next_outgoing_id;
+    BEGIN_HANDLE begin = begin_create(initial_outgoing_id, session_instance->incoming_window, session_instance->outgoing_window);
 
     if (begin == NULL)
     {
@@ -258,6 +261,7 @@ static int send_begin(SESSION_INSTANCE* session_instance)
                 }
                 else
                 {
+                    session_instance->initial_outgoing_id = initial_outgoing_id;
                     result = 0;
                 }
 
@@ -634,7 +638,7 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
                 then remote-incomingwindow is computed as follows:
                 initial-outgoing-id(endpoint) + incoming-window(flow) - next-outgoing-id(endpoint)
                 */
-                flow_next_incoming_id = session_instance->next_outgoing_id;
+                flow_next_incoming_id = session_instance->initial_outgoing_id;
             }
 
             if ((flow_get_next_outgoing_id(flow_handle, &session_instance->next_incoming_id) != 0) ||
@@ -650,7 +654,9 @@ static void on_frame_received(void* context, AMQP_VALUE performative, uint32_t p
                 size_t i;
                 bool echo_requested = false;
 
-                session_instance->remote_incoming_window = flow_next_incoming_id + flow_incoming_window - session_instance->next_outgoing_id;
+                /* Codes_S_R_S_SESSION_01_065: [Only transfers within the advertised incoming window shall be sent when FLOW updates the window.] */
+                session_instance->remote_incoming_window = amqp_flow_remaining_credit(
+                    session_instance->next_outgoing_id, flow_next_incoming_id, flow_incoming_window);
 
                 if (flow_get_handle(flow_handle, &remote_handle) == 0)
                 {

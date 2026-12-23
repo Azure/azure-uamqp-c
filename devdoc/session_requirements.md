@@ -213,6 +213,8 @@ If the next-incoming-id field of the flow frame is not set, then remote-incoming
 
 initial-outgoing-idendpoint + incoming-windowow - next-outgoing-idendpoint
 
+**S_R_S_SESSION_01_065: [** Only transfers within the advertised incoming window shall be sent when FLOW updates the window. The session shall subtract outstanding transfers using serial-number arithmetic, use the outgoing ID sent in BEGIN when the peer omits its next incoming ID, and make no credit available if the window is exhausted or the outstanding count is ambiguous. **]**
+
 Begin frame
 
 2.7.2 Begin

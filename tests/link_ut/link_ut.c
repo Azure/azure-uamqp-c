@@ -732,6 +732,41 @@ TEST_FUNCTION(link_sender_frame_received_succeeds)
     link_destroy(link);
 }
 
+TEST_FUNCTION(link_sender_flow_respects_remaining_credit_across_delivery_count_rollover)
+{
+    LINK_HANDLE link = create_link(role_sender);
+    ON_ENDPOINT_FRAME_RECEIVED on_frame_received = NULL;
+    FLOW_HANDLE flow = (FLOW_HANDLE)0x5002;
+    AMQP_VALUE frame = (AMQP_VALUE)0x5000;
+    uint32_t peer_delivery_count = UINT32_MAX - 1;
+    uint32_t credit;
+
+    ASSERT_ARE_EQUAL(int, 0, attach_link(link, role_sender, &on_frame_received, NULL));
+
+    for (credit = 1; credit <= 3; credit += 2)
+    {
+        test_on_link_flow_on_call_count = 0;
+        umock_c_reset_all_calls();
+        STRICT_EXPECTED_CALL(amqpvalue_get_inplace_descriptor(frame));
+        STRICT_EXPECTED_CALL(is_attach_type_by_descriptor(IGNORED_ARG)).SetReturn(false);
+        STRICT_EXPECTED_CALL(is_flow_type_by_descriptor(IGNORED_ARG)).SetReturn(true);
+        STRICT_EXPECTED_CALL(amqpvalue_get_flow(frame, IGNORED_ARG))
+            .CopyOutArgumentBuffer(2, &flow, sizeof(flow));
+        STRICT_EXPECTED_CALL(flow_get_link_credit(flow, IGNORED_ARG))
+            .CopyOutArgumentBuffer(2, &credit, sizeof(credit));
+        STRICT_EXPECTED_CALL(flow_get_delivery_count(flow, IGNORED_ARG))
+            .CopyOutArgumentBuffer(2, &peer_delivery_count, sizeof(peer_delivery_count));
+        STRICT_EXPECTED_CALL(flow_destroy(flow));
+
+        on_frame_received(link, frame, 0, NULL);
+
+        ASSERT_ARE_EQUAL(size_t, credit == 1 ? 0 : 1, test_on_link_flow_on_call_count);
+        ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+    }
+
+    link_destroy(link);
+}
+
 TEST_FUNCTION(link_receiver_frame_received_get_flow_fails_no_double_free_fails)
 {
     // arrange

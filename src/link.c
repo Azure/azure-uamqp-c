@@ -18,6 +18,7 @@
 #include "azure_uamqp_c/amqp_frame_codec.h"
 #include "azure_uamqp_c/async_operation.h"
 #include "azure_c_shared_utility/safe_math.h"
+#include "amqp_flow_control.h"
 
 #define DEFAULT_LINK_CREDIT 10000
 #define RECEIVER_MIN_LINK_CREDIT 1
@@ -474,7 +475,8 @@ static void link_frame_received(void* context, AMQP_VALUE performative, uint32_t
                 }
                 else
                 {
-                    link_instance->current_link_credit = rcv_delivery_count + rcv_link_credit - link_instance->delivery_count;
+                    link_instance->current_link_credit = amqp_flow_remaining_credit(
+                        link_instance->delivery_count, rcv_delivery_count, rcv_link_credit);
                     if ((link_instance->current_link_credit > 0) && (link_instance->on_link_flow_on != NULL))
                     {
                         link_instance->on_link_flow_on(link_instance->callback_context);

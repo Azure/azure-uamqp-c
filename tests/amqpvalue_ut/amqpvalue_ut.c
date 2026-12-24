@@ -9290,9 +9290,33 @@ TEST_FUNCTION(when_encoding_would_result_in_more_than_the_max_size_for_a_map_amq
 TEST_FUNCTION(amqpvalue_encode_array_empty_array_succeeds)
 {
     AMQP_VALUE source = amqpvalue_create_array();
-    unsigned char expected_bytes[] = { 0xE0, 0x01, 0x00 };
+    unsigned char expected_bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
     stringify_bytes(expected_bytes, sizeof(expected_bytes), expected_stringified);
     test_amqpvalue_encode(source, expected_stringified);
+}
+
+/* Tests_SRS_AMQPVALUE_01_274: [When the encoder output function fails, amqpvalue_encode shall fail and return a non-zero value.] */
+TEST_FUNCTION(when_encoder_output_fails_on_empty_array_element_constructor_then_encode_fails)
+{
+    int result;
+    size_t i;
+    AMQP_VALUE source = amqpvalue_create_array();
+    umock_c_reset_all_calls();
+    encoder_output_call_count = 0;
+    when_shall_encoder_output_fail = 4;
+
+    for (i = 0; i < 4; i++)
+    {
+        STRICT_EXPECTED_CALL(test_encoder_output(NULL, IGNORED_ARG, IGNORED_ARG));
+    }
+
+    result = amqpvalue_encode(source, test_encoder_output, NULL);
+
+    ASSERT_ARE_NOT_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, 4, encoder_output_call_count);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+
+    amqpvalue_destroy(source);
 }
 
 /* Tests_SRS_AMQPVALUE_01_398: [<encoding name="array8" code="0xe0" category="array" width="1" label="up to 2^8 - 1 array elements with total size less than 2^8 octets"/>] */
@@ -10064,7 +10088,7 @@ TEST_FUNCTION(amqpvalue_get_encoded_size_with_empty_array_value_succeeds)
 {
     // arrange
     AMQP_VALUE source = amqpvalue_create_array();
-    test_amqpvalue_get_encoded_size(source, 3);
+    test_amqpvalue_get_encoded_size(source, 4);
 }
 
 /* Tests_SRS_AMQPVALUE_01_308: [amqpvalue_get_encoded_size shall fill in the encoded_size argument the number of bytes required to encode the given AMQP value.] */
@@ -16083,13 +16107,82 @@ TEST_FUNCTION(amqpvalue_decode_array_empty_array_succeeds)
     // arrange
     int result;
     AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xE0, 0x01, 0x00 };
+    unsigned char bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
     uint32_t item_count;
     umock_c_reset_all_calls();
 
     STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+
+    // act
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, sizeof(bytes));
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+    ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[0]));
+    (void)amqpvalue_get_array_item_count(decoded_values[0], &item_count);
+    ASSERT_ARE_EQUAL(uint32_t, 0, item_count);
+
+    // cleanup
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+
+    /* Tests_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the element constructor of an array that has no items.] */
+    {
+        /* list8 size 7, count 2, array8 size 2 count 0 constructor 0x40, ubyte 5: the constructor of the
+        empty array must be consumed, so the list holds the empty array and the ubyte */
+        unsigned char list_bytes[] = { 0xC0, 0x07, 0x02, 0xE0, 0x02, 0x00, 0x40, 0x50, 0x05 };
+        uint32_t list_item_count;
+        AMQP_VALUE second_item;
+        unsigned char ubyte_value = 0;
+
+        amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+        umock_c_reset_all_calls();
+        STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+            .IgnoreAllCalls();
+        STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+
+        result = amqpvalue_decode_bytes(amqpvalue_decoder, list_bytes, sizeof(list_bytes));
+
+        ASSERT_ARE_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, 2, decoded_value_count);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_LIST, (int)amqpvalue_get_type(decoded_values[1]));
+        (void)amqpvalue_get_list_item_count(decoded_values[1], &list_item_count);
+        ASSERT_ARE_EQUAL(uint32_t, 2, list_item_count);
+        second_item = amqpvalue_get_list_item(decoded_values[1], 1);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_UBYTE, (int)amqpvalue_get_type(second_item));
+        (void)amqpvalue_get_ubyte(second_item, &ubyte_value);
+        ASSERT_ARE_EQUAL(uint8_t, 5, ubyte_value);
+        amqpvalue_destroy(second_item);
+        amqpvalue_decoder_destroy(amqpvalue_decoder);
+    }
+}
+
+/* Tests_SRS_AMQPVALUE_01_397: [1.6.24 array A sequence of values of a single type.] */
+/* Tests_SRS_AMQPVALUE_01_398: [<encoding name="array8" code="0xe0" category="array" width="1" label="up to 2^8 - 1 array elements with total size less than 2^8 octets"/>] */
+TEST_FUNCTION(amqpvalue_decode_array_0xE0_zero_items_succeeds)
+{
+    // arrange
+    int result;
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    unsigned char bytes[] = { 0xE0, 0x02, 0x00, 0x40 };
+    uint32_t item_count;
+    umock_c_reset_all_calls();
+
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
 
@@ -16107,35 +16200,66 @@ TEST_FUNCTION(amqpvalue_decode_array_empty_array_succeeds)
     amqpvalue_decoder_destroy(amqpvalue_decoder);
 }
 
-/* Tests_SRS_AMQPVALUE_01_397: [1.6.24 array A sequence of values of a single type.] */
-/* Tests_SRS_AMQPVALUE_01_398: [<encoding name="array8" code="0xe0" category="array" width="1" label="up to 2^8 - 1 array elements with total size less than 2^8 octets"/>] */
-TEST_FUNCTION(amqpvalue_decode_array_0xE0_zero_items_succeeds)
+static void test_empty_array_constructor_split_reads(const unsigned char* first_read, size_t first_read_size,
+    const unsigned char* second_read, size_t second_read_size, bool expected_success, size_t expected_decoded_count)
 {
-    // arrange
     int result;
-    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xE0, 0x00, 0x00 };
     uint32_t item_count;
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
     umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_realloc(IGNORED_ARG, IGNORED_ARG)).IgnoreAllCalls();
+    if (expected_success)
+    {
+        STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+    }
 
-    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
-        .IgnoreAllCalls();
-    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
-        .IgnoreAllCalls();
-    STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
-
-    // act
-    result = amqpvalue_decode_bytes(amqpvalue_decoder, bytes, sizeof(bytes));
-
-    // assert
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, first_read, first_read_size);
     ASSERT_ARE_EQUAL(int, 0, result);
-    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
-    ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[0]));
-    (void)amqpvalue_get_array_item_count(decoded_values[0], &item_count);
-    ASSERT_ARE_EQUAL(uint32_t, 0, item_count);
+    ASSERT_ARE_EQUAL(size_t, expected_decoded_count, decoded_value_count);
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, second_read, second_read_size);
 
-    // cleanup
+    if (expected_success)
+    {
+        ASSERT_ARE_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, expected_decoded_count + 1, decoded_value_count);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[expected_decoded_count]));
+        (void)amqpvalue_get_array_item_count(decoded_values[expected_decoded_count], &item_count);
+        ASSERT_ARE_EQUAL(uint32_t, 0, item_count);
+    }
+    else
+    {
+        ASSERT_ARE_NOT_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, expected_decoded_count, decoded_value_count);
+    }
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
     amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_435: [An empty array shall consume its complete element constructor, including a described constructor, across calls.] */
+TEST_FUNCTION(amqpvalue_decode_empty_array_described_constructor_succeeds_across_reads)
+{
+    unsigned char array8_first_read[] = { 0xE0, 0x05, 0x00, 0x00, 0x53 };
+    unsigned char array8_second_read[] = { 0x01, 0x45 };
+    unsigned char array32_first_read[] = { 0xF0, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53 };
+    unsigned char array32_second_read[] = { 0x01, 0x45 };
+
+    test_empty_array_constructor_split_reads(array8_first_read, sizeof(array8_first_read), array8_second_read, sizeof(array8_second_read), true, 0);
+    test_empty_array_constructor_split_reads(array32_first_read, sizeof(array32_first_read), array32_second_read, sizeof(array32_second_read), true, 1);
+}
+
+/* Tests_SRS_AMQPVALUE_01_435: [An incomplete described element constructor that reaches the declared array size shall be rejected, including across calls.] */
+TEST_FUNCTION(amqpvalue_decode_empty_array_incomplete_described_constructor_fails_across_reads)
+{
+    unsigned char array8_first_read[] = { 0xE0, 0x03, 0x00, 0x00 };
+    unsigned char array8_second_read[] = { 0x53 };
+    unsigned char array32_first_read[] = { 0xF0, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    unsigned char array32_second_read[] = { 0x53 };
+
+    test_empty_array_constructor_split_reads(array8_first_read, sizeof(array8_first_read), array8_second_read, sizeof(array8_second_read), false, 0);
+    test_empty_array_constructor_split_reads(array32_first_read, sizeof(array32_first_read), array32_second_read, sizeof(array32_second_read), false, 0);
 }
 
 /* Tests_SRS_AMQPVALUE_01_397: [1.6.24 array A sequence of values of a single type.] */
@@ -16345,13 +16469,15 @@ TEST_FUNCTION(amqpvalue_decode_array_0xF0_zero_items_succeeds)
     // arrange
     int result;
     AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
-    unsigned char bytes[] = { 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    unsigned char bytes[] = { 0xF0, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x40 };
     uint32_t item_count;
     umock_c_reset_all_calls();
 
     STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
 

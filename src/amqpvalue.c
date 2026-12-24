@@ -105,6 +105,7 @@ typedef enum DECODE_ARRAY_STEP_TAG
 {
     DECODE_ARRAY_STEP_SIZE,
     DECODE_ARRAY_STEP_COUNT,
+    DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR,
     DECODE_ARRAY_STEP_ITEMS
 } DECODE_ARRAY_STEP;
 
@@ -132,6 +133,8 @@ typedef struct DECODE_ARRAY_VALUE_STATE_TAG
     DECODE_ARRAY_STEP array_value_state;
     uint32_t item;
     unsigned char constructor_byte;
+    uint32_t array_size;
+    uint32_t array_size_remaining;
 } DECODE_ARRAY_VALUE_STATE;
 
 typedef struct DECODE_DESCRIBED_VALUE_STATE_TAG
@@ -197,6 +200,8 @@ typedef struct INTERNAL_DECODER_DATA_TAG
     uint32_t depth;
     /** @brief Budget counter of the top level value being decoded, shared by the root decoder and all its inner decoders. */
     uint32_t* undecoded_item_count;
+    /** @brief Temporary value used to validate an empty array's element constructor. */
+    AMQP_VALUE array_element_constructor_value;
 } INTERNAL_DECODER_DATA;
 
 typedef struct AMQPVALUE_DECODER_HANDLE_DATA_TAG
@@ -4234,7 +4239,8 @@ static int amqpvalue_get_encoded_array_size(AMQP_VALUE* items, uint32_t count, u
         }
         else
         {
-            if (*encoded_size > count)
+            /* Codes_SRS_AMQPVALUE_01_436: [The encoded size of an array shall include a single element constructor byte, also when the array has no items.] */
+            if ((*encoded_size > count) || (count == 0))
             {
                 /* Include a single constructor byte in the size calculation where array items require a constructor. */
                 (*encoded_size)++;
@@ -4297,7 +4303,14 @@ static int encode_array_value(AMQPVALUE_ENCODER_OUTPUT encoder_output, void* con
     {
         bool first_element = true;
 
-        for (i = 0; i < count; i++)
+        /* Codes_SRS_AMQPVALUE_01_437: [An array with no items shall be encoded with its element constructor byte, so that a decoder can consume it.] */
+        if ((count == 0) && (output_byte(encoder_output, context, 0x40) != 0))
+        {
+            LogError("Could not encode the element constructor of an empty array");
+            result = MU_FAILURE;
+        }
+
+        for (i = 0; (result == 0) && (i < count); i++)
         {
             if (amqpvalue_encode_array_item(items[i], first_element, encoder_output, context) != 0)
             {
@@ -4311,10 +4324,6 @@ static int encode_array_value(AMQPVALUE_ENCODER_OUTPUT encoder_output, void* con
         {
             LogError("Could not encode array");
             result = MU_FAILURE;
-        }
-        else
-        {
-            result = 0;
         }
     }
     return result;
@@ -4935,6 +4944,7 @@ static void internal_decoder_destroy(INTERNAL_DECODER_DATA* internal_decoder)
     if (internal_decoder != NULL)
     {
         internal_decoder_destroy(internal_decoder->inner_decoder);
+        amqpvalue_destroy(internal_decoder->array_element_constructor_value);
         free(internal_decoder);
     }
 }
@@ -4951,6 +4961,67 @@ static void inner_decoder_callback(void* context, AMQP_VALUE decoded_value);
 static INTERNAL_DECODER_DATA* inner_decoder_create(INTERNAL_DECODER_DATA* parent_decoder, AMQP_VALUE_DATA* value_data)
 {
     return internal_decoder_create(inner_decoder_callback, parent_decoder, value_data, true, parent_decoder->depth + 1, parent_decoder->undecoded_item_count);
+}
+
+/**
+ * @brief Tells whether a decoder has consumed a complete AMQP element constructor.
+ *
+ * @details A described constructor is complete only after its descriptor and the
+ * constructor of its described value have both been decoded. For data-bearing
+ * values, decoding stops after the constructor, before any item data is consumed.
+ */
+static bool is_array_element_constructor_complete(INTERNAL_DECODER_DATA* decoder)
+{
+    if (decoder == NULL)
+    {
+        return false;
+    }
+    else if (decoder->decoder_state == DECODER_STATE_DONE)
+    {
+        return true;
+    }
+    else if (decoder->decoder_state != DECODER_STATE_TYPE_DATA)
+    {
+        return false;
+    }
+    else if (decoder->constructor_byte != 0x00)
+    {
+        return true;
+    }
+    else
+    {
+        return (decoder->decode_value_state.described_value_state.described_value_state == DECODE_DESCRIBED_VALUE_STEP_VALUE) &&
+            is_array_element_constructor_complete(decoder->inner_decoder);
+    }
+}
+
+/**
+ * @brief Starts decoding the element constructor of an empty array within its declared size.
+ */
+static int begin_empty_array_element_constructor(INTERNAL_DECODER_DATA* decoder, uint32_t count_size)
+{
+    DECODE_ARRAY_VALUE_STATE* array_state = &decoder->decode_value_state.array_value_state;
+    int result;
+
+    if (array_state->array_size < count_size)
+    {
+        LogError("Array size is too small to contain the item count");
+        decoder->decoder_state = DECODER_STATE_ERROR;
+        result = MU_FAILURE;
+    }
+    else if ((array_state->array_size_remaining = array_state->array_size - count_size) == 0)
+    {
+        LogError("Array size does not contain an element constructor");
+        decoder->decoder_state = DECODER_STATE_ERROR;
+        result = MU_FAILURE;
+    }
+    else
+    {
+        array_state->array_value_state = DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR;
+        result = 0;
+    }
+
+    return result;
 }
 
 /**
@@ -5547,6 +5618,9 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                     internal_decoder_data->decode_to_value->value.array_value.items = NULL;
                     internal_decoder_data->bytes_decoded = 0;
                     internal_decoder_data->decode_value_state.array_value_state.array_value_state = DECODE_ARRAY_STEP_SIZE;
+                    internal_decoder_data->decode_value_state.array_value_state.array_size = 0;
+                    internal_decoder_data->decode_value_state.array_value_state.array_size_remaining = 0;
+                    internal_decoder_data->array_element_constructor_value = NULL;
 
                     result = 0;
                     break;
@@ -6946,10 +7020,19 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
 
                     case DECODE_ARRAY_STEP_SIZE:
                         internal_decoder_data->bytes_decoded++;
+                        if (internal_decoder_data->constructor_byte == 0xE0)
+                        {
+                            internal_decoder_data->decode_value_state.array_value_state.array_size = buffer[0];
+                        }
+                        else
+                        {
+                            internal_decoder_data->decode_value_state.array_value_state.array_size =
+                                (internal_decoder_data->decode_value_state.array_value_state.array_size << 8) | buffer[0];
+                        }
                         buffer++;
                         size--;
 
-                        if (internal_decoder_data->constructor_byte == 0xE0)
+                        if ((internal_decoder_data->constructor_byte == 0xE0) || (internal_decoder_data->bytes_decoded == 4))
                         {
                             internal_decoder_data->decode_value_state.array_value_state.array_value_state = DECODE_ARRAY_STEP_COUNT;
                             internal_decoder_data->bytes_decoded = 0;
@@ -6958,12 +7041,6 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         }
                         else
                         {
-                            if (internal_decoder_data->bytes_decoded == 4)
-                            {
-                                internal_decoder_data->decode_value_state.array_value_state.array_value_state = DECODE_ARRAY_STEP_COUNT;
-                                internal_decoder_data->bytes_decoded = 0;
-                                internal_decoder_data->decode_to_value->value.array_value.count = 0;
-                            }
                             result = 0;
                         }
 
@@ -7002,10 +7079,12 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                         {
                             if (internal_decoder_data->decode_to_value->value.array_value.count == 0)
                             {
-                                internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
-
-                                internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
-                                result = 0;
+                                /* Codes_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the complete element constructor of an array that has no items.] */
+                                result = begin_empty_array_element_constructor(internal_decoder_data, 1);
+                                if (result != 0)
+                                {
+                                    size = 0;
+                                }
                             }
                             else
                             {
@@ -7038,9 +7117,12 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             {
                                 if (internal_decoder_data->decode_to_value->value.array_value.count == 0)
                                 {
-                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
-                                    internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
-                                    result = 0;
+                                    /* Codes_SRS_AMQPVALUE_01_435: [amqpvalue_decode_bytes shall consume the complete element constructor of an array that has no items.] */
+                                    result = begin_empty_array_element_constructor(internal_decoder_data, 4);
+                                    if (result != 0)
+                                    {
+                                        size = 0;
+                                    }
                                 }
                                 else
                                 {
@@ -7072,6 +7154,88 @@ static int internal_decoder_decode_bytes(INTERNAL_DECODER_DATA* internal_decoder
                             }
                         }
                         break;
+
+                    case DECODE_ARRAY_STEP_ELEMENT_CONSTRUCTOR:
+                    {
+                        if (internal_decoder_data->array_element_constructor_value == NULL)
+                        {
+                            AMQP_VALUE_DATA* element_constructor_value = REFCOUNT_TYPE_CREATE(AMQP_VALUE_DATA);
+                            if (element_constructor_value == NULL)
+                            {
+                                LogError("Could not allocate memory for the array element constructor");
+                                internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                result = MU_FAILURE;
+                                size = 0;
+                                break;
+                            }
+                            else
+                            {
+                                element_constructor_value->type = AMQP_TYPE_UNKNOWN;
+                                internal_decoder_data->array_element_constructor_value = (AMQP_VALUE)element_constructor_value;
+                                internal_decoder_data->inner_decoder = inner_decoder_create(internal_decoder_data, element_constructor_value);
+                                if (internal_decoder_data->inner_decoder == NULL)
+                                {
+                                    LogError("Could not create decoder for the array element constructor");
+                                    internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                    result = MU_FAILURE;
+                                    size = 0;
+                                    break;
+                                }
+                            }
+                        }
+
+                        while ((size > 0) &&
+                            (internal_decoder_data->decode_value_state.array_value_state.array_size_remaining > 0) &&
+                            (result == 0))
+                        {
+                            if (internal_decoder_decode_bytes(internal_decoder_data->inner_decoder, buffer, 1, NULL) != 0)
+                            {
+                                LogError("Could not decode the array element constructor");
+                                internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                result = MU_FAILURE;
+                                size = 0;
+                                break;
+                            }
+                            else
+                            {
+                                buffer++;
+                                size--;
+                                internal_decoder_data->decode_value_state.array_value_state.array_size_remaining--;
+                            }
+
+                            if (is_array_element_constructor_complete(internal_decoder_data->inner_decoder))
+                            {
+                                if (internal_decoder_data->decode_value_state.array_value_state.array_size_remaining != 0)
+                                {
+                                    LogError("Array size contains bytes after the empty array element constructor");
+                                    internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                    result = MU_FAILURE;
+                                    size = 0;
+                                }
+                                else
+                                {
+                                    internal_decoder_destroy(internal_decoder_data->inner_decoder);
+                                    internal_decoder_data->inner_decoder = NULL;
+                                    amqpvalue_destroy(internal_decoder_data->array_element_constructor_value);
+                                    internal_decoder_data->array_element_constructor_value = NULL;
+                                    internal_decoder_data->decoder_state = DECODER_STATE_CONSTRUCTOR;
+                                    internal_decoder_data->on_value_decoded(internal_decoder_data->on_value_decoded_context, internal_decoder_data->decode_to_value);
+                                    result = 0;
+                                }
+                                break;
+                            }
+                            else if (internal_decoder_data->decode_value_state.array_value_state.array_size_remaining == 0)
+                            {
+                                LogError("Array size ends before the element constructor is complete");
+                                internal_decoder_data->decoder_state = DECODER_STATE_ERROR;
+                                result = MU_FAILURE;
+                                size = 0;
+                                break;
+                            }
+                        }
+
+                        break;
+                    }
 
                     case DECODE_ARRAY_STEP_ITEMS:
                     {

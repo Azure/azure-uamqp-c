@@ -9295,6 +9295,30 @@ TEST_FUNCTION(amqpvalue_encode_array_empty_array_succeeds)
     test_amqpvalue_encode(source, expected_stringified);
 }
 
+/* Tests_SRS_AMQPVALUE_01_274: [When the encoder output function fails, amqpvalue_encode shall fail and return a non-zero value.] */
+TEST_FUNCTION(when_encoder_output_fails_on_empty_array_element_constructor_then_encode_fails)
+{
+    int result;
+    size_t i;
+    AMQP_VALUE source = amqpvalue_create_array();
+    umock_c_reset_all_calls();
+    encoder_output_call_count = 0;
+    when_shall_encoder_output_fail = 4;
+
+    for (i = 0; i < 4; i++)
+    {
+        STRICT_EXPECTED_CALL(test_encoder_output(NULL, IGNORED_ARG, IGNORED_ARG));
+    }
+
+    result = amqpvalue_encode(source, test_encoder_output, NULL);
+
+    ASSERT_ARE_NOT_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, 4, encoder_output_call_count);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+
+    amqpvalue_destroy(source);
+}
+
 /* Tests_SRS_AMQPVALUE_01_398: [<encoding name="array8" code="0xe0" category="array" width="1" label="up to 2^8 - 1 array elements with total size less than 2^8 octets"/>] */
 TEST_FUNCTION(amqpvalue_encode_array_with_one_null_item_succeeds)
 {
@@ -16091,6 +16115,8 @@ TEST_FUNCTION(amqpvalue_decode_array_empty_array_succeeds)
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
         .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
 
     // act
@@ -16156,6 +16182,8 @@ TEST_FUNCTION(amqpvalue_decode_array_0xE0_zero_items_succeeds)
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
         .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
+        .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
 
     // act
@@ -16170,6 +16198,68 @@ TEST_FUNCTION(amqpvalue_decode_array_0xE0_zero_items_succeeds)
 
     // cleanup
     amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+static void test_empty_array_constructor_split_reads(const unsigned char* first_read, size_t first_read_size,
+    const unsigned char* second_read, size_t second_read_size, bool expected_success, size_t expected_decoded_count)
+{
+    int result;
+    uint32_t item_count;
+    AMQPVALUE_DECODER_HANDLE amqpvalue_decoder = amqpvalue_decoder_create(value_decoded_callback, test_context);
+    umock_c_reset_all_calls();
+    STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG)).IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_realloc(IGNORED_ARG, IGNORED_ARG)).IgnoreAllCalls();
+    if (expected_success)
+    {
+        STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
+    }
+
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, first_read, first_read_size);
+    ASSERT_ARE_EQUAL(int, 0, result);
+    ASSERT_ARE_EQUAL(size_t, expected_decoded_count, decoded_value_count);
+    result = amqpvalue_decode_bytes(amqpvalue_decoder, second_read, second_read_size);
+
+    if (expected_success)
+    {
+        ASSERT_ARE_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, expected_decoded_count + 1, decoded_value_count);
+        ASSERT_ARE_EQUAL(int, (int)AMQP_TYPE_ARRAY, (int)amqpvalue_get_type(decoded_values[expected_decoded_count]));
+        (void)amqpvalue_get_array_item_count(decoded_values[expected_decoded_count], &item_count);
+        ASSERT_ARE_EQUAL(uint32_t, 0, item_count);
+    }
+    else
+    {
+        ASSERT_ARE_NOT_EQUAL(int, 0, result);
+        ASSERT_ARE_EQUAL(size_t, expected_decoded_count, decoded_value_count);
+    }
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+    amqpvalue_decoder_destroy(amqpvalue_decoder);
+}
+
+/* Tests_SRS_AMQPVALUE_01_435: [An empty array shall consume its complete element constructor, including a described constructor, across calls.] */
+TEST_FUNCTION(amqpvalue_decode_empty_array_described_constructor_succeeds_across_reads)
+{
+    unsigned char array8_first_read[] = { 0xE0, 0x05, 0x00, 0x00, 0x53 };
+    unsigned char array8_second_read[] = { 0x01, 0x45 };
+    unsigned char array32_first_read[] = { 0xF0, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53 };
+    unsigned char array32_second_read[] = { 0x01, 0x45 };
+
+    test_empty_array_constructor_split_reads(array8_first_read, sizeof(array8_first_read), array8_second_read, sizeof(array8_second_read), true, 0);
+    test_empty_array_constructor_split_reads(array32_first_read, sizeof(array32_first_read), array32_second_read, sizeof(array32_second_read), true, 1);
+}
+
+/* Tests_SRS_AMQPVALUE_01_435: [An incomplete described element constructor that reaches the declared array size shall be rejected, including across calls.] */
+TEST_FUNCTION(amqpvalue_decode_empty_array_incomplete_described_constructor_fails_across_reads)
+{
+    unsigned char array8_first_read[] = { 0xE0, 0x03, 0x00, 0x00 };
+    unsigned char array8_second_read[] = { 0x53 };
+    unsigned char array32_first_read[] = { 0xF0, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    unsigned char array32_second_read[] = { 0x53 };
+
+    test_empty_array_constructor_split_reads(array8_first_read, sizeof(array8_first_read), array8_second_read, sizeof(array8_second_read), false, 0);
+    test_empty_array_constructor_split_reads(array32_first_read, sizeof(array32_first_read), array32_second_read, sizeof(array32_second_read), false, 0);
 }
 
 /* Tests_SRS_AMQPVALUE_01_397: [1.6.24 array A sequence of values of a single type.] */
@@ -16386,6 +16476,8 @@ TEST_FUNCTION(amqpvalue_decode_array_0xF0_zero_items_succeeds)
     STRICT_EXPECTED_CALL(gballoc_free(IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(gballoc_malloc(IGNORED_ARG))
+        .IgnoreAllCalls();
+    STRICT_EXPECTED_CALL(gballoc_calloc(IGNORED_ARG, IGNORED_ARG))
         .IgnoreAllCalls();
     STRICT_EXPECTED_CALL(value_decoded_callback(test_context, IGNORED_ARG));
 
